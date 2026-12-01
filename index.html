@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>UGO - Quadro 01</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+  body {
+    background: #1a241b;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    height: 100vh;
+    overflow: hidden;
+    font-family: monospace;
+  }
+  canvas {
+    background: #87c47c;
+    border: 4px solid #2c3e2e;
+    image-rendering: pixelated;
+    width: 100%;
+    max-width: 960px;
+    aspect-ratio: 16 / 9;
+    display: block;
+  }
+  #touch-bar {
+    width: 100%;
+    max-width: 960px;
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 12px;
+    gap: 10px;
+  }
+  .btn-group { display: flex; gap: 10px; }
+  .t-btn {
+    background: #2c3e2e;
+    color: #fff;
+    border: 2px solid #557558;
+    border-radius: 8px;
+    font-size: 20px;
+    font-weight: bold;
+    padding: 12px 20px;
+    touch-action: manipulation;
+  }
+  .t-btn:active { background: #4a6b4d; }
+</style>
+</head>
+<body>
+
+<canvas id="gioco" width="480" height="270"></canvas>
+
+<div id="touch-bar">
+  <div class="btn-group">
+    <button class="t-btn" id="btn-sx">◀</button>
+    <button class="t-btn" id="btn-dx">▶</button>
+    <button class="t-btn" id="btn-giu">▼</button>
+  </div>
+  <div class="btn-group">
+    <button class="t-btn" id="btn-corsa">Z</button>
+    <button class="t-btn" id="btn-salto">X</button>
+  </div>
+</div>
+
+<script src="motore.js"></script>
+<script src="quadro01.js"></script>
+<script>
+  Motore.avvia(Quadro01);
+</script>
+</body>
+</html>
