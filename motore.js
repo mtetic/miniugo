@@ -1,406 +1,848 @@
-const Motore = (() => {
-  const canvas = document.getElementById('gioco');
-  const ctx = canvas.getContext('2d');
-  ctx.imageSmoothingEnabled = false;
+/* MOTORE - scritto in ES5 puro (var, function) per massima compatibilità */
+var Motore = (function () {
+  'use strict';
 
-  const input = {
-    sx: false,
-    dx: false,
-    giu: false,
-    corsa: false,
-    saltoPremuto: false
-  };
-
-  let saltoPrecedente = false;
-
-  window.addEventListener('keydown', (e) => {
-    const k = e.key.toLowerCase();
-    if (e.key === 'ArrowLeft') input.sx = true;
-    if (e.key === 'ArrowRight') input.dx = true;
-    if (e.key === 'ArrowDown') input.giu = true;
-    if (k === 'z') input.corsa = true;
-    if (k === 'x') input.saltoPremuto = true;
-  });
-
-  window.addEventListener('keyup', (e) => {
-    const k = e.key.toLowerCase();
-    if (e.key === 'ArrowLeft') input.sx = false;
-    if (e.key === 'ArrowRight') input.dx = false;
-    if (e.key === 'ArrowDown') input.giu = false;
-    if (k === 'z') input.corsa = false;
-    if (k === 'x') input.saltoPremuto = false;
-  });
-
-  function legaTouch(id, campo) {
-    const el = document.getElementById(id);
-    if (!el) return;
-    const giu = (e) => { e.preventDefault(); input[campo] = true; };
-    const su = (e) => { e.preventDefault(); input[campo] = false; };
-    el.addEventListener('touchstart', giu, { passive: false });
-    el.addEventListener('touchend', su, { passive: false });
-    el.addEventListener('mousedown', giu);
-    el.addEventListener('mouseup', su);
-    el.addEventListener('mouseleave', su);
+  var canvas = document.getElementById('gioco');
+  var ctx = canvas.getContext('2d');
+  function noSmooth() {
+    ctx.imageSmoothingEnabled = false;
+    ctx.mozImageSmoothingEnabled = false;
+    ctx.webkitImageSmoothingEnabled = false;
+    ctx.msImageSmoothingEnabled = false;
   }
-  legaTouch('btn-sx', 'sx');
-  legaTouch('btn-dx', 'dx');
-  legaTouch('btn-giu', 'giu');
-  legaTouch('btn-corsa', 'corsa');
-  legaTouch('btn-salto', 'saltoPremuto');
+  noSmooth();
+
+  var GRAVITA = 0.42;
+  var SPINTA_SALTO = -7.6;
+  var STEP = 1000 / 60;
+  var TITOLO_DUR = 170;
+
+  function dist(ax, ay, bx, by) {
+    var dx = ax - bx, dy = ay - by;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+
+  function raf(f) {
+    var r = window.requestAnimationFrame || window.webkitRequestAnimationFrame ||
+            window.mozRequestAnimationFrame || window.msRequestAnimationFrame;
+    if (r) return r.call(window, f);
+    return window.setTimeout(f, 16);
+  }
+
+  /* ---------------- INPUT ---------------- */
+  var input = { sx: false, dx: false, giu: false, corsa: false, salto: false, pausa: false, tap: false, tapX: 0 };
+  var mappaTasti = {
+    37: 'sx', 39: 'dx', 40: 'giu', 65: 'sx', 68: 'dx', 83: 'giu',
+    90: 'corsa', 16: 'corsa', 88: 'salto', 32: 'salto', 38: 'salto',
+    80: 'pausa', 27: 'pausa', 13: 'pausa'
+  };
+  var tastiGiu = {};
+
+  function ricalcolaTastiera() {
+    var k;
+    input.sx = input.dx = input.giu = input.corsa = input.salto = false;
+    for (k in tastiGiu) {
+      if (tastiGiu.hasOwnProperty(k) && tastiGiu[k]) input[mappaTasti[k]] = true;
+    }
+  }
+  var viaTouch = {}, viaMouse = {};
+  function unisci() {
+    var nomi = ['sx', 'dx', 'giu', 'corsa', 'salto', 'pausa'], i, n;
+    var kb = { sx: false, dx: false, giu: false, corsa: false, salto: false, pausa: false }, k;
+    for (k in tastiGiu) { if (tastiGiu.hasOwnProperty(k) && tastiGiu[k]) kb[mappaTasti[k]] = true; }
+    for (i = 0; i < nomi.length; i++) {
+      n = nomi[i];
+      input[n] = !!(kb[n] || viaTouch[n] || viaMouse[n]);
+    }
+    var bt = document.querySelectorAll('.t-btn');
+    for (i = 0; i < bt.length; i++) {
+      n = bt[i].getAttribute('data-k');
+      bt[i].className = (viaTouch[n] || viaMouse[n]) ? 't-btn attivo' : 't-btn';
+    }
+  }
+
+  document.addEventListener('keydown', function (e) {
+    var c = e.keyCode || e.which;
+    if (mappaTasti[c]) {
+      tastiGiu[c] = true;
+      sbloccaAudio();
+      if (e.preventDefault) e.preventDefault();
+      unisci();
+    }
+  }, false);
+  document.addEventListener('keyup', function (e) {
+    var c = e.keyCode || e.which;
+    if (mappaTasti[c]) {
+      tastiGiu[c] = false;
+      if (e.preventDefault) e.preventDefault();
+      unisci();
+    }
+  }, false);
+  window.addEventListener('blur', function () {
+    if (stato === 'gioco') inPausa = true;
+    tastiGiu = {}; viaTouch = {}; viaMouse = {}; unisci();
+  }, false);
+
+  function aggiornaTouch(e) {
+    if (e.preventDefault) e.preventDefault();
+    sbloccaAudio();
+    var att = {}, i, t, el, k;
+    var ts = e.touches || [];
+    for (i = 0; i < ts.length; i++) {
+      t = ts[i];
+      el = document.elementFromPoint(t.clientX, t.clientY);
+      while (el && el !== document.body) {
+        k = el.getAttribute ? el.getAttribute('data-k') : null;
+        if (k) { att[k] = true; break; }
+        el = el.parentNode;
+      }
+    }
+    viaTouch = att;
+    unisci();
+  }
+  function legaBarra() {
+    var bar = document.getElementById('touch-bar');
+    if (!bar) return;
+    var opz = { passive: false };
+    bar.addEventListener('touchstart', aggiornaTouch, opz);
+    bar.addEventListener('touchmove', aggiornaTouch, opz);
+    bar.addEventListener('touchend', aggiornaTouch, opz);
+    bar.addEventListener('touchcancel', aggiornaTouch, opz);
+    var bt = document.querySelectorAll('.t-btn'), i;
+    for (i = 0; i < bt.length; i++) {
+      (function (b) {
+        var k = b.getAttribute('data-k');
+        b.addEventListener('mousedown', function (e) { e.preventDefault(); sbloccaAudio(); viaMouse[k] = true; unisci(); }, false);
+      })(bt[i]);
+    }
+    document.addEventListener('mouseup', function () { viaMouse = {}; unisci(); }, false);
+  }
+  legaBarra();
+
+  function tapCanvas(e) {
+    sbloccaAudio();
+    var pt = (e.touches && e.touches[0]) ? e.touches[0] : e;
+    var r = canvas.getBoundingClientRect();
+    input.tapX = (pt.clientX - r.left) * canvas.width / (r.width || 1);
+    input.tap = true;
+    if (e.preventDefault) e.preventDefault();
+  }
+  canvas.addEventListener('touchstart', tapCanvas, { passive: false });
+  canvas.addEventListener('mousedown', tapCanvas, false);
+
+  document.addEventListener('touchmove', function (e) { if (e.preventDefault) e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturestart', function (e) { if (e.preventDefault) e.preventDefault(); }, false);
+  document.addEventListener('contextmenu', function (e) { if (e.preventDefault) e.preventDefault(); }, false);
 
   function leggiGamepad() {
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const pad = pads[0];
+    var pads = [];
+    try {
+      pads = navigator.getGamepads ? navigator.getGamepads() : (navigator.webkitGetGamepads ? navigator.webkitGetGamepads() : []);
+    } catch (e) { pads = []; }
+    var pad = null, i;
+    for (i = 0; pads && i < pads.length; i++) { if (pads[i]) { pad = pads[i]; break; } }
     if (!pad) return null;
-    const asseX = pad.axes[0] || 0;
-    const asseY = pad.axes[1] || 0;
+    var ax = (pad.axes && pad.axes[0]) || 0;
+    var ay = (pad.axes && pad.axes[1]) || 0;
+    var b = pad.buttons || [];
+    function pr(n) { return !!(b[n] && (b[n].pressed || b[n] === 1)); }
     return {
-      sx: (pad.buttons[14] && pad.buttons[14].pressed) || asseX < -0.4,
-      dx: (pad.buttons[15] && pad.buttons[15].pressed) || asseX > 0.4,
-      giu: (pad.buttons[13] && pad.buttons[13].pressed) || asseY > 0.4,
-      salto: !!(pad.buttons[0] && pad.buttons[0].pressed),
-      corsa: !!(pad.buttons[2] && pad.buttons[2].pressed)
+      sx: pr(14) || ax < -0.4, dx: pr(15) || ax > 0.4, giu: pr(13) || ay > 0.4,
+      salto: pr(0), corsa: pr(2) || pr(1), pausa: pr(9)
     };
   }
 
-  let audioCtx = null;
-  function sbloccaAudio() {
-    if (!audioCtx) {
-      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-    }
-    if (audioCtx.state === 'suspended') {
-      audioCtx.resume();
-    }
+  var prec = { salto: false, corsa: false, sx: false, dx: false, pausa: false };
+  function leggi() {
+    var pad = leggiGamepad();
+    var sx = input.sx || (pad && pad.sx);
+    var dx = input.dx || (pad && pad.dx);
+    var giu = input.giu || (pad && pad.giu);
+    var corsa = input.corsa || (pad && pad.corsa);
+    var salto = input.salto || (pad && pad.salto);
+    var pausa = input.pausa || (pad && pad.pausa);
+    var tap = input.tap;
+    input.tap = false;
+    var c = {
+      sx: !!sx, dx: !!dx, giu: !!giu, corsa: !!corsa,
+      saltoAppenaPremuto: !!(salto && !prec.salto),
+      azione: !!((salto && !prec.salto) || (corsa && !prec.corsa) || tap),
+      sxEdge: !!(sx && !prec.sx), dxEdge: !!(dx && !prec.dx),
+      tap: tap, tapX: input.tapX, pausaEdge: !!(pausa && !prec.pausa)
+    };
+    prec.pausa = !!pausa; prec.salto = !!salto; prec.corsa = !!corsa; prec.sx = !!sx; prec.dx = !!dx;
+    return c;
   }
 
-  function suono(freq, durata, tipo = 'square', freqFine = null) {
+  /* ---------------- AUDIO ---------------- */
+  var audioCtx = null;
+  var audioSbloccato = false;
+  function sbloccaAudio() {
     try {
-      sbloccaAudio();
-      const ora = audioCtx.currentTime;
-      const osc = audioCtx.createOscillator();
-      const gain = audioCtx.createGain();
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state !== 'running' && audioCtx.resume) audioCtx.resume();
+      if (!audioSbloccato) {
+        var buf = audioCtx.createBuffer(1, 1, 22050);
+        var src = audioCtx.createBufferSource();
+        src.buffer = buf; src.connect(audioCtx.destination);
+        if (src.start) src.start(0); else if (src.noteOn) src.noteOn(0);
+        if (audioCtx.state === 'running') audioSbloccato = true;
+      }
+    } catch (e) {}
+  }
+  document.addEventListener('keydown', sbloccaAudio, false);
+  document.addEventListener('touchstart', sbloccaAudio, false);
+  document.addEventListener('touchend', sbloccaAudio, false);
+  document.addEventListener('mousedown', sbloccaAudio, false);
+  document.addEventListener('click', sbloccaAudio, false);
+
+  function suono(freq, durata, tipo, freqFine, volume) {
+    try {
+      if (!audioCtx) return;
+      if (tipo === undefined || tipo === null) tipo = 'square';
+      if (volume === undefined) volume = 0.11;
+      var ora = audioCtx.currentTime;
+      var osc = audioCtx.createOscillator();
+      var gain = audioCtx.createGain ? audioCtx.createGain() : audioCtx.createGainNode();
       osc.type = tipo;
       osc.frequency.setValueAtTime(freq, ora);
-      if (freqFine !== null) {
+      if (freqFine !== undefined && freqFine !== null) {
         osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqFine), ora + durata);
       }
-      gain.gain.setValueAtTime(0.11, ora);
+      gain.gain.setValueAtTime(volume, ora);
       gain.gain.exponentialRampToValueAtTime(0.001, ora + durata);
       osc.connect(gain);
       gain.connect(audioCtx.destination);
-      osc.start(ora);
-      osc.stop(ora + durata);
-    } catch (_) {}
+      if (osc.start) osc.start(ora); else osc.noteOn(ora);
+      if (osc.stop) osc.stop(ora + durata); else osc.noteOff(ora + durata);
+    } catch (e) {}
   }
-
+  function seq(note, passo, fn) {
+    note.forEach(function (f, i) { setTimeout(function () { fn(f, i); }, i * passo); });
+  }
   function suonoPari() {
     suono(523, 0.08, 'triangle', 784);
-    setTimeout(() => suono(784, 0.12, 'triangle', 1046), 70);
+    setTimeout(function () { suono(784, 0.12, 'triangle', 1046); }, 70);
   }
-
   function suonoDispari() {
     suono(190, 0.14, 'sawtooth', 95);
-    setTimeout(() => suono(115, 0.18, 'sawtooth', 65), 110);
+    setTimeout(function () { suono(115, 0.18, 'sawtooth', 65); }, 110);
   }
-
   function suonoRinascita() {
     suono(392, 0.08, 'sine', 523);
-    setTimeout(() => suono(523, 0.1, 'sine', 659), 75);
+    setTimeout(function () { suono(523, 0.1, 'sine', 659); }, 75);
   }
-
-  function suonoVittoria(perfetta = false) {
+  function suonoViteExtra() {
+    seq([523, 659, 784, 1046, 1318], 65, function (f) { suono(f, 0.12, 'triangle', null, 0.13); });
+  }
+  function suonoZarathustra() {
+    suono(130.81, 0.55, 'sawtooth', null, 0.09);
+    setTimeout(function () { suono(196.00, 0.55, 'sawtooth', null, 0.1); }, 520);
+    setTimeout(function () { suono(261.63, 0.65, 'sawtooth', null, 0.11); }, 1040);
+    setTimeout(function () { suono(329.63, 0.22, 'sawtooth', null, 0.12); suono(130.81, 0.9, 'triangle', null, 0.11); }, 1680);
+    setTimeout(function () { suono(311.13, 0.95, 'sawtooth', null, 0.12); suono(196.00, 0.95, 'triangle', null, 0.1); }, 1920);
+  }
+  function suonoArenaLance() {
+    seq([220, 261.6, 293.7, 329.6, 293.7, 349.2, 392, 440], 115, function (f, i) {
+      suono(f, 0.11, 'square', null, 0.08);
+      if (i % 2 === 0) suono(110, 0.12, 'triangle', null, 0.09);
+    });
+  }
+  function suonoLanciaScagliata() { suono(620, 0.14, 'sawtooth', 160, 0.09); }
+  function suonoVittoria(perfetta) {
+    var note;
     if (!perfetta) {
-      const note = [523, 659, 784, 1046];
-      note.forEach((f, i) => {
-        setTimeout(() => suono(f, i === note.length - 1 ? 0.35 : 0.12, 'triangle'), i * 110);
-      });
+      note = [523, 659, 784, 1046];
+      seq(note, 110, function (f, i) { suono(f, i === note.length - 1 ? 0.35 : 0.12, 'triangle'); });
       return;
     }
-    // Fanfara estesa per punteggio pieno senza morti
-    const note = [523, 659, 784, 1046, 784, 1046, 1318, 1568];
-    note.forEach((f, i) => {
-      setTimeout(() => {
-        suono(f, i === note.length - 1 ? 0.45 : 0.11, 'triangle');
-        if (i >= 3) suono(f * 0.5, 0.14, 'sine');
-      }, i * 105);
+    note = [523, 659, 784, 1046, 784, 1046, 1318, 1568];
+    seq(note, 105, function (f, i) {
+      suono(f, i === note.length - 1 ? 0.45 : 0.11, 'triangle');
+      if (i >= 3) suono(f * 0.5, 0.14, 'sine');
+    });
+  }
+  function suonoGameOver() {
+    seq([392, 330, 262, 196], 160, function (f, i) { suono(f, i === 3 ? 0.5 : 0.15, 'sawtooth', null, 0.09); });
+  }
+  function suonoNuovoQuadro() {
+    suono(98, 1.4, 'triangle', null, 0.12);
+    seq([392, 523, 659, 784, 1046], 150, function (f, i) { suono(f, i === 4 ? 0.6 : 0.16, 'square', null, 0.08); });
+  }
+  /* ---------------- MUSICA DI SOTTOFONDO ---------------- */
+  var musicaVoluta = false, mTraccia = 0, mStep = 0, mNext = 0, inPausa = false;
+  var TRACCE = [
+    { bpm: 132,
+      mel: [72,0,76,0,79,0,76,0, 77,0,81,0,77,0,74,0, 72,0,76,0,79,0,84,0, 83,0,79,0,74,0,67,0],
+      bas: [48, 53, 48, 55] },
+    { bpm: 148,
+      mel: [69,0,72,0,76,0,72,0, 71,0,74,0,77,0,74,0, 69,0,72,0,76,0,81,0, 80,0,76,0,71,0,68,0],
+      bas: [45, 41, 45, 40] }
+  ];
+  function setMusica(on) { musicaVoluta = !!on; }
+  function midi(n) { return 440 * Math.pow(2, (n - 69) / 12); }
+  function notaMusica(n, t0, dur, tipo, vol) {
+    var osc = audioCtx.createOscillator();
+    var g = audioCtx.createGain ? audioCtx.createGain() : audioCtx.createGainNode();
+    osc.type = tipo;
+    osc.frequency.setValueAtTime(midi(n), t0);
+    g.gain.setValueAtTime(vol, t0);
+    g.gain.exponentialRampToValueAtTime(0.0008, t0 + dur);
+    osc.connect(g); g.connect(audioCtx.destination);
+    if (osc.start) osc.start(t0); else osc.noteOn(t0);
+    if (osc.stop) osc.stop(t0 + dur + 0.02); else osc.noteOff(t0 + dur + 0.02);
+  }
+  function musicaTick() {
+    try {
+      if (!audioCtx || !musicaVoluta || inPausa || stato !== 'gioco' || audioCtx.state !== 'running') { mNext = 0; return; }
+      var tr = TRACCE[mTraccia] || TRACCE[0];
+      var dur = 30 / tr.bpm, now = audioCtx.currentTime, m, r;
+      if (mNext < now) mNext = now + 0.06;
+      while (mNext < now + 0.3) {
+        m = tr.mel[mStep % tr.mel.length];
+        if (m) notaMusica(m, mNext, dur * 1.6, 'square', 0.022);
+        if (mStep % 4 === 0) {
+          r = tr.bas[Math.floor(mStep / 8) % tr.bas.length] + ((mStep % 8) === 4 ? 7 : 0);
+          notaMusica(r, mNext, dur * 3, 'triangle', 0.05);
+        }
+        mStep++;
+        mNext += dur;
+      }
+    } catch (e) {}
+  }
+  setInterval(musicaTick, 90);
+
+  function suonoFine() {
+    seq([523, 659, 784, 1046, 1318, 1046, 1318, 1568, 2093], 140, function (f, i) {
+      suono(f, i === 8 ? 0.8 : 0.14, 'triangle', null, 0.12);
     });
   }
 
-  function disegnaUgo(ctx, x, y, dir, passo, abbassato, invincibile, alpha = 1) {
-    if (alpha === 1 && invincibile && Math.floor(Date.now() / 80) % 2 === 0) return;
-
-    ctx.save();
-    if (alpha < 1) ctx.globalAlpha = Math.max(0, alpha);
-    ctx.translate(Math.round(x), Math.round(y));
-    if (dir < 0) {
-      ctx.translate(24, 0);
-      ctx.scale(-1, 1);
+  /* ---------------- FISICA UGO CONDIVISA ---------------- */
+  function creaScintille(arr, x, y, colore, n, velocita) {
+    var i;
+    if (velocita === undefined) velocita = 4;
+    for (i = 0; i < n; i++) {
+      arr.push({ x: x, y: y, vx: (Math.random() - 0.5) * velocita, vy: (Math.random() - 0.5) * velocita,
+                 vita: 24 + Math.floor(Math.random() * 12), colore: colore });
     }
-    if (abbassato) {
-      ctx.translate(0, 8);
+  }
+  function aggiornaParticelle(arr) {
+    var i, pt;
+    for (i = arr.length - 1; i >= 0; i--) {
+      pt = arr[i];
+      pt.x += pt.vx; pt.y += pt.vy; pt.vita--;
+      if (pt.vita <= 0) arr.splice(i, 1);
     }
-
-    ctx.fillStyle = '#6e4726';
-    ctx.fillRect(1, 11, 20, 2);
-    ctx.fillStyle = '#9aa3ad';
-    ctx.fillRect(19, 10, 3, 6);
-
-    ctx.fillStyle = '#1b2b1d';
-    ctx.fillRect(4, -1, 16, 7);
-    ctx.fillStyle = '#3c7a47';
-    ctx.fillRect(5, 0, 14, 5);
-    ctx.fillRect(5, 4, 17, 2);
-
-    // Sola radice quadrata sul cappello
-    ctx.fillStyle = '#f5d742';
-    ctx.fillRect(8, 2, 1, 2);
-    ctx.fillRect(9, 3, 1, 1);
-    ctx.fillRect(10, 1, 1, 3);
-    ctx.fillRect(10, 1, 6, 1);
-
-    ctx.fillStyle = '#f2bda0';
-    ctx.fillRect(6, 6, 12, 6);
-    ctx.fillStyle = '#1c1c1c';
-    ctx.fillRect(9, 7, 2, 2);
-    ctx.fillRect(14, 7, 2, 2);
-
-    ctx.fillStyle = '#6b4226';
-    ctx.fillRect(5, 10, 14, 4);
-    ctx.fillRect(6, 14, 12, 4);
-    ctx.fillRect(8, 18, 8, 3);
-
-    ctx.fillStyle = '#b82929';
-    ctx.fillRect(5, 13, 14, 9);
-    ctx.fillStyle = '#241c1c';
-    ctx.fillRect(7, 13, 2, 9);
-    ctx.fillRect(13, 13, 2, 9);
-    ctx.fillRect(5, 16, 14, 2);
-
-    ctx.fillStyle = '#f2bda0';
-    ctx.fillRect(3, 18, 3, 3);
-    ctx.fillRect(18, 18, 3, 3);
-
-    const offsetGamba = abbassato ? 0 : Math.sin(passo * 0.3) * 2;
-    ctx.fillStyle = '#2c4d75';
-    ctx.fillRect(6, 22, 5, abbassato ? 3 : 5);
-    ctx.fillRect(13, 22, 5, abbassato ? 3 : 5);
-
-    ctx.fillStyle = '#4f321c';
-    const yScarpone = abbassato ? 20 : 27;
-    ctx.fillRect(5, yScarpone + (offsetGamba > 0 ? -1 : 0), 6, 3);
-    ctx.fillRect(13, yScarpone + (offsetGamba < 0 ? -1 : 0), 6, 3);
-
-    ctx.restore();
   }
 
-  // Simbolo grande sullo sfondo: radice quadrata con M capovolta elevata alla 2
-  function disegnaSimboloSfondo(ctx, x, y, scala = 1) {
-    ctx.save();
-    ctx.translate(Math.round(x), Math.round(y));
-    ctx.scale(scala, scala);
-
-    ctx.strokeStyle = 'rgba(37, 82, 51, 0.22)';
-    ctx.fillStyle = 'rgba(37, 82, 51, 0.22)';
-    ctx.lineCap = 'square';
-    ctx.lineJoin = 'miter';
-
-    // Segno di radice quadrata grande
-    ctx.lineWidth = 5;
-    ctx.beginPath();
-    ctx.moveTo(0, 34);
-    ctx.lineTo(10, 34);
-    ctx.lineTo(22, 62);
-    ctx.lineTo(38, 4);
-    ctx.lineTo(108, 4);
-    ctx.stroke();
-
-    // M capovolta sotto la radice
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(46, 20);
-    ctx.lineTo(54, 56);
-    ctx.lineTo(64, 34);
-    ctx.lineTo(74, 56);
-    ctx.lineTo(82, 20);
-    ctx.stroke();
-
-    // Esponente "2" in alto a destra della M capovolta
-    ctx.font = 'bold 20px monospace';
-    ctx.fillText('2', 88, 28);
-
-    ctx.restore();
+  function muoviUgo(ugo, c, suonoFn, quota, bloccato, minX, maxX, part) {
+    var aTerra = ugo.y >= quota(ugo.x + 12) - 30;
+    if (bloccato) {
+      ugo.vx = 0; ugo.passo = 0; ugo.abbassato = false; ugo.scivolataTimer = 0;
+    } else {
+      if (aTerra && c.giu && c.corsa && ugo.scivolataTimer === 0 && (c.dx || c.sx || Math.abs(ugo.vx) > 2.3)) {
+        var dirS = (c.dx && !c.sx) ? 1 : ((c.sx && !c.dx) ? -1 : ugo.dir);
+        ugo.dir = dirS;
+        ugo.vx = dirS * 4.5;
+        ugo.scivolataTimer = 26;
+        ugo.abbassato = true;
+        suonoFn(210, 0.09, 'triangle', 130);
+      }
+      if (ugo.scivolataTimer > 0) {
+        ugo.scivolataTimer--;
+        ugo.abbassato = true;
+        ugo.vx *= 0.93;
+        if (ugo.scivolataTimer % 4 === 0) {
+          part.push({ x: ugo.x + (ugo.dir > 0 ? 4 : 20), y: ugo.y + 27,
+                      vx: -ugo.dir * (0.6 + Math.random()), vy: -0.4 - Math.random() * 0.6,
+                      vita: 14, colore: '#d2b48c' });
+        }
+        if (!aTerra || Math.abs(ugo.vx) < 0.7) ugo.scivolataTimer = 0;
+      } else {
+        ugo.abbassato = !!(c.giu && aTerra);
+        var velMax = c.corsa ? 3.4 : 2.0;
+        if (c.dx && !c.sx) {
+          ugo.vx = ugo.abbassato ? velMax * 0.45 : velMax; ugo.dir = 1; ugo.passo += c.corsa ? 1.5 : 1;
+        } else if (c.sx && !c.dx) {
+          ugo.vx = ugo.abbassato ? -velMax * 0.45 : -velMax; ugo.dir = -1; ugo.passo += c.corsa ? 1.5 : 1;
+        } else {
+          ugo.vx = 0; ugo.passo = 0;
+        }
+      }
+      if (c.saltoAppenaPremuto && ugo.saltiUsati < 3) {
+        ugo.abbassato = false;
+        ugo.scivolataTimer = 0;
+        ugo.vy = SPINTA_SALTO;
+        ugo.saltiUsati++;
+        suonoFn([330, 490, 660][ugo.saltiUsati - 1], 0.12);
+      }
+    }
+    ugo.x += ugo.vx;
+    ugo.vy += GRAVITA;
+    ugo.y += ugo.vy;
+    if (ugo.x < minX) ugo.x = minX;
+    if (ugo.x > maxX) ugo.x = maxX;
+    var yn = quota(ugo.x + 12);
+    if (ugo.y >= yn - 30) { ugo.y = yn - 30; ugo.vy = 0; ugo.saltiUsati = 0; }
   }
 
-  function disegnaCipresso(ctx, x, yTerra, scala = 1) {
-    ctx.save();
-    ctx.translate(Math.round(x), Math.round(yTerra));
-    ctx.scale(scala, scala);
-    ctx.fillStyle = '#5c3a21';
-    ctx.fillRect(-3, -14, 6, 14);
-    ctx.fillStyle = '#255233';
-    ctx.fillRect(-10, -34, 20, 20);
-    ctx.fillRect(-8, -52, 16, 18);
-    ctx.fillRect(-5, -66, 10, 14);
-    ctx.fillRect(-2, -76, 4, 10);
-    ctx.fillStyle = '#193822';
-    ctx.fillRect(2, -66, 3, 52);
-    ctx.fillRect(5, -52, 3, 38);
-    ctx.restore();
+  function festa(ugo, quota, perfetta, timer, cameraX, cv, part) {
+    ugo.vy += GRAVITA;
+    ugo.y += ugo.vy;
+    var yt = quota(ugo.x + 12);
+    if (ugo.y >= yt - 30) { ugo.y = yt - 30; ugo.vy = perfetta ? -5.6 : -3.8; }
+    if (timer % (perfetta ? 14 : 34) === 0) {
+      var col = ['#f5d742', '#7bed9f', '#ff6b81', '#70a1ff', '#ffffff'];
+      creaScintille(part, cameraX + 60 + Math.random() * (cv.width - 120), 40 + Math.random() * 90,
+                    col[Math.floor(Math.random() * col.length)], perfetta ? 18 : 8, perfetta ? 5 : 3);
+    }
   }
 
-  function disegnaFaccia(ctx, x, y, scala, attiva) {
-    ctx.save();
-    ctx.translate(Math.round(x), Math.round(y));
-    ctx.scale(scala, scala);
+  /* ---------------- MONDO CONDIVISO ---------------- */
+  function creaTerreno(lunghezza, quota) {
+    var b = [], x;
+    for (x = 0; x < lunghezza; x += 16) b.push({ x: x, y: quota(x), w: 16 });
+    return b;
+  }
 
-    ctx.fillStyle = '#1b2b1d';
-    ctx.fillRect(0, 0, 10, 10);
+  function creaVertici(lati) {
+    var raggio = 14, i;
+    if (lati === 4) {
+      var varianti = [
+        [[-12, -12], [12, -12], [12, 12], [-12, 12]],
+        [[-16, -9], [16, -9], [16, 9], [-16, 9]],
+        [[0, -15], [12, 0], [0, 15], [-12, 0]],
+        [[-10, -10], [16, -10], [10, 10], [-16, 10]],
+        [[-8, -10], [8, -10], [16, 10], [-16, 10]],
+        [[-14, -8], [10, -14], [15, 11], [-9, 13]]
+      ];
+      return varianti[Math.floor(Math.random() * varianti.length)];
+    }
+    var irr = Math.random() < 0.5;
+    var rot0 = Math.random() * Math.PI * 2;
+    var v = [], ang, r;
+    for (i = 0; i < lati; i++) {
+      ang = rot0 + (i * 2 * Math.PI) / lati + (irr ? (Math.random() - 0.5) * 0.25 : 0);
+      r = raggio * (irr ? 0.75 + Math.random() * 0.45 : 1);
+      v.push([Math.cos(ang) * r, Math.sin(ang) * r]);
+    }
+    return v;
+  }
 
-    if (!attiva) {
-      ctx.fillStyle = '#4a544c';
-      ctx.fillRect(1, 1, 8, 8);
-      ctx.fillStyle = '#2b332d';
-      ctx.fillRect(2, 3, 2, 2);
-      ctx.fillRect(6, 3, 2, 2);
-      ctx.fillRect(3, 7, 4, 1);
-      ctx.restore();
+  var COLORI_POLI = ['#e67e22', '#3498db', '#9b59b6', '#f1c40f', '#1abc9c', '#e84393'];
+  function nuovoPoligono(x, y, lati, vx, vy, attivo) {
+    return { x: x, y: y, vx: vx || 0, vy: vy || 0, lati: lati, pari: lati % 2 === 0,
+             vertici: creaVertici(lati), colore: COLORI_POLI[Math.floor(Math.random() * COLORI_POLI.length)],
+             preso: false, angolo: 0, attivo: !!attivo };
+  }
+
+  function disegnaTerreno(c, blocchi, camX, w, h) {
+    var i, b;
+    for (i = 0; i < blocchi.length; i++) {
+      b = blocchi[i];
+      if (b.x + b.w < camX - 16 || b.x > camX + w + 16) continue;
+      c.fillStyle = '#6e4726'; c.fillRect(b.x, b.y + 6, b.w, h - b.y);
+      c.fillStyle = '#4a934a'; c.fillRect(b.x, b.y, b.w, 6);
+      c.fillStyle = '#1b2b1d'; c.fillRect(b.x, b.y, b.w, 1);
+    }
+  }
+  function disegnaPoligono(c, p) {
+    c.save();
+    c.translate(Math.round(p.x), Math.round(p.y));
+    c.rotate(p.angolo);
+    c.beginPath();
+    var i;
+    for (i = 0; i < p.vertici.length; i++) {
+      if (i === 0) c.moveTo(p.vertici[i][0], p.vertici[i][1]); else c.lineTo(p.vertici[i][0], p.vertici[i][1]);
+    }
+    c.closePath();
+    c.fillStyle = p.colore; c.fill();
+    c.lineWidth = 2; c.strokeStyle = '#141c1f'; c.stroke();
+    c.restore();
+  }
+  function disegnaParticelle(c, arr) {
+    var i;
+    for (i = 0; i < arr.length; i++) {
+      c.fillStyle = arr[i].colore;
+      c.fillRect(Math.round(arr[i].x), Math.round(arr[i].y), 3, 3);
+    }
+  }
+  function disegnaUgoStato(c, ugo, fantasma, timerRinascita) {
+    if (fantasma) {
+      disegnaUgo(c, fantasma.x, fantasma.y, fantasma.dir, 0, false, false, (fantasma.timer / fantasma.durata) * 0.72);
       return;
     }
-
-    ctx.fillStyle = '#3c7a47';
-    ctx.fillRect(1, 0, 8, 3);
-    ctx.fillStyle = '#f5d742';
-    ctx.fillRect(3, 1, 1, 1);
-    ctx.fillRect(4, 0, 3, 1);
-
-    ctx.fillStyle = '#f2bda0';
-    ctx.fillRect(1, 3, 8, 3);
-
-    ctx.fillStyle = '#1c1c1c';
-    ctx.fillRect(2, 3, 2, 2);
-    ctx.fillRect(6, 3, 2, 2);
-
-    ctx.fillStyle = '#6b4226';
-    ctx.fillRect(1, 5, 8, 4);
-    ctx.fillRect(3, 8, 4, 2);
-
-    ctx.restore();
+    if (timerRinascita > 0) {
+      c.save();
+      c.strokeStyle = 'rgba(255,255,255,' + (timerRinascita / 24) + ')';
+      c.lineWidth = 2;
+      c.beginPath();
+      c.arc(Math.round(ugo.x + 12), Math.round(ugo.y + 15), 26 - timerRinascita * 0.6, 0, Math.PI * 2);
+      c.stroke();
+      c.restore();
+    }
+    disegnaUgo(c, ugo.x, ugo.y, ugo.dir, ugo.passo, ugo.abbassato, ugo.invincibile > 0, 1);
   }
 
-  function disegnaVite(ctx, viteTotali) {
-    const inUso = viteTotali > 0;
-    const scorta = Math.max(0, viteTotali - 1);
+  /* ---------------- DISEGNO ---------------- */
+  function disegnaUgo(c, x, y, dir, passo, abbassato, invincibile, alpha) {
+    if (alpha === undefined) alpha = 1;
+    if (alpha === 1 && invincibile && Math.floor(Date.now() / 80) % 2 === 0) return;
+    c.save();
+    if (alpha < 1) c.globalAlpha = Math.max(0, alpha);
+    c.translate(Math.round(x), Math.round(y));
+    if (dir < 0) { c.translate(24, 0); c.scale(-1, 1); }
+    if (abbassato) c.translate(0, 8);
 
-    disegnaFaccia(ctx, 10, 8, 1.8, inUso);
+    c.fillStyle = '#6e4726'; c.fillRect(1, 11, 20, 2);
+    c.fillStyle = '#9aa3ad'; c.fillRect(19, 10, 3, 6);
+    c.fillStyle = '#1b2b1d'; c.fillRect(4, -1, 16, 7);
+    c.fillStyle = '#3c7a47'; c.fillRect(5, 0, 14, 5); c.fillRect(5, 4, 17, 2);
+    c.fillStyle = '#f5d742';
+    c.fillRect(8, 2, 1, 2); c.fillRect(9, 3, 1, 1); c.fillRect(10, 1, 1, 3); c.fillRect(10, 1, 6, 1);
+    c.fillStyle = '#f2bda0'; c.fillRect(6, 6, 12, 6);
+    c.fillStyle = '#1c1c1c'; c.fillRect(9, 7, 2, 2); c.fillRect(14, 7, 2, 2);
+    c.fillStyle = '#6b4226'; c.fillRect(5, 10, 14, 4); c.fillRect(6, 14, 12, 4); c.fillRect(8, 18, 8, 3);
+    c.fillStyle = '#b82929'; c.fillRect(5, 13, 14, 9);
+    c.fillStyle = '#241c1c'; c.fillRect(7, 13, 2, 9); c.fillRect(13, 13, 2, 9); c.fillRect(5, 16, 14, 2);
+    c.fillStyle = '#f2bda0'; c.fillRect(3, 18, 3, 3); c.fillRect(18, 18, 3, 3);
 
-    ctx.fillStyle = '#2c3e2e';
-    ctx.fillRect(32, 9, 2, 16);
+    var offsetGamba = abbassato ? 0 : Math.sin(passo * 0.3) * 2;
+    c.fillStyle = '#2c4d75';
+    c.fillRect(6, 22, 5, abbassato ? 3 : 5);
+    c.fillRect(13, 22, 5, abbassato ? 3 : 5);
+    c.fillStyle = '#4f321c';
+    var yS = abbassato ? 20 : 27;
+    c.fillRect(5, yS + (offsetGamba > 0 ? -1 : 0), 6, 3);
+    c.fillRect(13, yS + (offsetGamba < 0 ? -1 : 0), 6, 3);
+    c.restore();
+  }
 
-    for (let i = 0; i < 3; i++) {
-      disegnaFaccia(ctx, 40 + i * 17, 11, 1.3, i < scorta);
+  function disegnaSimboloSfondo(c, x, y, scala) {
+    c.save();
+    c.translate(Math.round(x), Math.round(y));
+    c.scale(scala, scala);
+    c.strokeStyle = 'rgba(37, 82, 51, 0.22)';
+    c.fillStyle = 'rgba(37, 82, 51, 0.22)';
+    c.lineCap = 'square'; c.lineJoin = 'miter';
+    c.lineWidth = 5;
+    c.beginPath(); c.moveTo(0, 34); c.lineTo(10, 34); c.lineTo(22, 62); c.lineTo(38, 4); c.lineTo(108, 4); c.stroke();
+    c.lineWidth = 6;
+    c.beginPath(); c.moveTo(46, 20); c.lineTo(54, 56); c.lineTo(64, 34); c.lineTo(74, 56); c.lineTo(82, 20); c.stroke();
+    c.font = 'bold 20px monospace';
+    c.fillText('2', 88, 28);
+    c.restore();
+  }
+
+  function disegnaCipresso(c, x, yTerra, scala) {
+    c.save();
+    c.translate(Math.round(x), Math.round(yTerra));
+    c.scale(scala, scala);
+    c.fillStyle = '#5c3a21'; c.fillRect(-3, -14, 6, 14);
+    c.fillStyle = '#255233';
+    c.fillRect(-10, -34, 20, 20); c.fillRect(-8, -52, 16, 18); c.fillRect(-5, -66, 10, 14); c.fillRect(-2, -76, 4, 10);
+    c.fillStyle = '#193822'; c.fillRect(2, -66, 3, 52); c.fillRect(5, -52, 3, 38);
+    c.restore();
+  }
+
+  function disegnaScenario(c, simboli, cipressi, camX, w) {
+    var i, s;
+    for (i = 0; i < simboli.length; i++) {
+      s = simboli[i];
+      if (s.x < camX - 160 || s.x > camX + w + 160) continue;
+      disegnaSimboloSfondo(c, s.x, s.y, s.scala);
+    }
+    for (i = 0; i < cipressi.length; i++) {
+      s = cipressi[i];
+      if (s.x < camX - 80 || s.x > camX + w + 80) continue;
+      disegnaCipresso(c, s.x, s.yTerra, s.scala);
     }
   }
 
-  function disegnaPunteggio(ctx, punti, larghezzaCanvas) {
-    ctx.save();
-    ctx.font = 'bold 12px monospace';
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#1b2b1d';
-    ctx.fillText(String(punti), larghezzaCanvas - 11, 21);
-    ctx.fillStyle = '#f5d742';
-    ctx.fillText(String(punti), larghezzaCanvas - 12, 20);
-    ctx.restore();
+  function disegnaFaccia(c, x, y, scala, attiva) {
+    c.save();
+    c.translate(Math.round(x), Math.round(y));
+    c.scale(scala, scala);
+    c.fillStyle = '#1b2b1d'; c.fillRect(0, 0, 10, 10);
+    if (!attiva) {
+      c.fillStyle = '#4a544c'; c.fillRect(1, 1, 8, 8);
+      c.fillStyle = '#2b332d'; c.fillRect(2, 3, 2, 2); c.fillRect(6, 3, 2, 2); c.fillRect(3, 7, 4, 1);
+      c.restore();
+      return;
+    }
+    c.fillStyle = '#3c7a47'; c.fillRect(1, 0, 8, 3);
+    c.fillStyle = '#f5d742'; c.fillRect(3, 1, 1, 1); c.fillRect(4, 0, 3, 1);
+    c.fillStyle = '#f2bda0'; c.fillRect(1, 3, 8, 3);
+    c.fillStyle = '#1c1c1c'; c.fillRect(2, 3, 2, 2); c.fillRect(6, 3, 2, 2);
+    c.fillStyle = '#6b4226'; c.fillRect(1, 5, 8, 4); c.fillRect(3, 8, 4, 2);
+    c.restore();
   }
 
-  function disegnaGameOver(ctx, larghezzaCanvas, altezzaCanvas, punti) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(20, 26, 22, 0.72)';
-    ctx.fillRect(0, 0, larghezzaCanvas, altezzaCanvas);
-
-    ctx.textAlign = 'center';
-    ctx.font = 'bold 28px monospace';
-    ctx.fillStyle = '#141a16';
-    ctx.fillText('GAME OVER', larghezzaCanvas / 2 + 2, altezzaCanvas / 2 - 6);
-    ctx.fillStyle = '#ff4757';
-    ctx.fillText('GAME OVER', larghezzaCanvas / 2, altezzaCanvas / 2 - 8);
-
-    ctx.font = 'bold 14px monospace';
-    ctx.fillStyle = '#f5d742';
-    ctx.fillText(String(punti), larghezzaCanvas / 2, altezzaCanvas / 2 + 18);
-    ctx.restore();
+  function disegnaVite(c, viteTotali) {
+    var inUso = viteTotali > 0;
+    var scorta = Math.max(0, viteTotali - 1);
+    var slot = Math.max(3, scorta), i;
+    disegnaFaccia(c, 10, 8, 1.8, inUso);
+    c.fillStyle = '#2c3e2e'; c.fillRect(32, 9, 2, 16);
+    for (i = 0; i < slot; i++) disegnaFaccia(c, 40 + i * 16, 11, 1.3, i < scorta);
   }
 
-  function disegnaVittoria(ctx, larghezzaCanvas, altezzaCanvas, punti, perfetta) {
-    ctx.save();
-    ctx.fillStyle = perfetta ? 'rgba(245, 215, 66, 0.24)' : 'rgba(245, 215, 66, 0.14)';
-    ctx.fillRect(0, 0, larghezzaCanvas, altezzaCanvas);
+  function disegnaPunteggio(c, punti, w) {
+    c.save();
+    c.font = 'bold 12px monospace';
+    c.textAlign = 'right';
+    c.fillStyle = '#1b2b1d'; c.fillText(String(punti), w - 11, 21);
+    c.fillStyle = '#f5d742'; c.fillText(String(punti), w - 12, 20);
+    c.restore();
+  }
 
-    ctx.textAlign = 'center';
+  function testo(c, t, x, y, col, ombra) {
+    c.fillStyle = ombra || '#141a16'; c.fillText(t, x + 2, y + 2);
+    c.fillStyle = col; c.fillText(t, x, y);
+  }
+  function lampeggia() { return Math.floor(Date.now() / 400) % 2 === 0; }
+
+  function disegnaGameOver(c, w, h, punti, pronto) {
+    c.save();
+    c.fillStyle = 'rgba(20, 26, 22, 0.72)'; c.fillRect(0, 0, w, h);
+    c.textAlign = 'center';
+    c.font = 'bold 28px monospace';
+    testo(c, 'GAME OVER', w / 2, h / 2 - 8, '#ff4757');
+    c.font = 'bold 14px monospace';
+    c.fillStyle = '#f5d742'; c.fillText(String(punti), w / 2, h / 2 + 18);
+    if (pronto && lampeggia()) {
+      c.font = 'bold 11px monospace';
+      c.fillStyle = '#ffffff'; c.fillText('SALTA / TOCCA PER RIPROVARE', w / 2, h / 2 + 44);
+    }
+    c.restore();
+  }
+
+  function disegnaVittoria(c, w, h, punti, perfetta, pronto) {
+    c.save();
+    c.fillStyle = perfetta ? 'rgba(245, 215, 66, 0.24)' : 'rgba(245, 215, 66, 0.14)';
+    c.fillRect(0, 0, w, h);
+    c.textAlign = 'center';
     if (perfetta) {
-      const pulse = Math.sin(Date.now() / 110) * 2;
-      ctx.font = 'bold 22px monospace';
-      ctx.fillStyle = '#1b2b1d';
-      ctx.fillText('PERFETTO!', larghezzaCanvas / 2 + 2, altezzaCanvas / 2 - 22 + pulse);
-      ctx.fillStyle = '#f5d742';
-      ctx.fillText('PERFETTO!', larghezzaCanvas / 2, altezzaCanvas / 2 - 24 + pulse);
-
-      ctx.font = 'bold 12px monospace';
-      ctx.fillStyle = '#1b2b1d';
-      ctx.fillText('TUTTI I PUNTI · 0 MORTI', larghezzaCanvas / 2 + 1, altezzaCanvas / 2 - 3);
-      ctx.fillStyle = '#ffffff';
-      ctx.fillText('TUTTI I PUNTI · 0 MORTI', larghezzaCanvas / 2, altezzaCanvas / 2 - 4);
+      var pulse = Math.sin(Date.now() / 110) * 2;
+      c.font = 'bold 22px monospace';
+      testo(c, 'PERFETTO!', w / 2, h / 2 - 24 + pulse, '#f5d742', '#1b2b1d');
+      c.font = 'bold 12px monospace';
+      testo(c, 'TUTTI I PUNTI · 0 MORTI', w / 2, h / 2 - 4, '#ffffff', '#1b2b1d');
     } else {
-      ctx.font = 'bold 20px monospace';
-      ctx.fillStyle = '#1b2b1d';
-      ctx.fillText('QUADRO COMPLETATO!', larghezzaCanvas / 2 + 2, altezzaCanvas / 2 - 14);
-      ctx.fillStyle = '#f5d742';
-      ctx.fillText('QUADRO COMPLETATO!', larghezzaCanvas / 2, altezzaCanvas / 2 - 16);
+      c.font = 'bold 20px monospace';
+      testo(c, 'QUADRO COMPLETATO!', w / 2, h / 2 - 16, '#f5d742', '#1b2b1d');
     }
+    c.font = 'bold 14px monospace';
+    testo(c, String(punti), w / 2, h / 2 + 18, '#7bed9f', '#1b2b1d');
+    if (pronto && lampeggia()) {
+      c.font = 'bold 11px monospace';
+      c.fillStyle = '#ffffff'; c.fillText('SALTA / TOCCA PER CONTINUARE', w / 2, h / 2 + 44);
+    }
+    c.restore();
+  }
 
+  /* ---------------- FLUSSO: TITOLI, FINE, MENU ---------------- */
+  var quadri = [], indice = 0, q = null;
+  var stato = 'titolo', tTitolo = 0, tFine = 0, scelta = 0;
+  var datiIngresso = {}, datiFinali = {};
+
+  function iniziaQuadro(dati) {
+    datiIngresso = dati || {};
+    q = quadri[indice];
+    q.inizializza(canvas, datiIngresso);
+    stato = 'titolo';
+    tTitolo = 0;
+    suonoNuovoQuadro();
+  }
+  function quadroFinito(dati) {
+    if (indice < quadri.length - 1) {
+      indice++;
+      iniziaQuadro(dati);
+    } else {
+      datiFinali = dati || {};
+      stato = 'fine'; tFine = 0; scelta = 0;
+      suonoFine();
+    }
+  }
+  function ricominciaQuadro() {
+    iniziaQuadro({ vite: 4, punteggio: datiIngresso.punteggio || 0 });
+  }
+
+  var sys = {
+    suono: suono, suonoPari: suonoPari, suonoDispari: suonoDispari, suonoRinascita: suonoRinascita,
+    suonoViteExtra: suonoViteExtra, suonoZarathustra: suonoZarathustra, suonoArenaLance: suonoArenaLance,
+    suonoLanciaScagliata: suonoLanciaScagliata, suonoVittoria: suonoVittoria, suonoGameOver: suonoGameOver,
+    quadroFinito: quadroFinito, ricominciaQuadro: ricominciaQuadro, musica: setMusica, canvas: canvas
+  };
+
+  function passo() {
+    var c = leggi();
+    if (c.pausaEdge && stato === 'gioco') { inPausa = !inPausa; suono(inPausa ? 330 : 520, 0.1, 'square', null, 0.08); }
+    if (inPausa) { if (c.tap) inPausa = false; return; }
+    if (stato === 'titolo') {
+      tTitolo++;
+      if (tTitolo >= TITOLO_DUR || (tTitolo > 80 && c.azione)) {
+        stato = 'gioco'; inPausa = false; mTraccia = q.musica || 0; mStep = 0; musicaVoluta = true;
+      }
+    } else if (stato === 'gioco') {
+      q.aggiorna(c, sys);
+    } else if (stato === 'fine') {
+      tFine++;
+      if (c.sxEdge) scelta = 0;
+      if (c.dxEdge) scelta = 1;
+      if (c.tap) scelta = c.tapX < canvas.width / 2 ? 0 : 1;
+      if (tFine > 40 && c.azione) {
+        if (scelta === 0) { indice = 0; iniziaQuadro({}); }
+        else { stato = 'grazie'; tFine = 0; }
+      }
+    } else if (stato === 'grazie') {
+      tFine++;
+      if (tFine > 40 && c.azione) { stato = 'fine'; tFine = 0; scelta = 0; }
+    }
+  }
+
+  function disegnaTitolo() {
+    var w = canvas.width, h = canvas.height;
+    var a = Math.min(1, tTitolo / 20, (TITOLO_DUR - tTitolo) / 20);
+    a = Math.max(0, a);
+    ctx.fillStyle = '#0f1710'; ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.globalAlpha = a;
+    var sw = Math.min(1, tTitolo / 40) * w;
+    ctx.fillStyle = '#2c3e2e';
+    ctx.fillRect((w - sw) / 2, h / 2 - 52, sw, 3);
+    ctx.fillRect((w - sw) / 2, h / 2 + 46, sw, 3);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 34px monospace';
+    testo(ctx, q.titolo || ('QUADRO ' + (indice + 1)), w / 2, h / 2 - 8, '#f5d742', '#1b2b1d');
     ctx.font = 'bold 14px monospace';
-    ctx.fillStyle = '#1b2b1d';
-    ctx.fillText(String(punti), larghezzaCanvas / 2 + 1, altezzaCanvas / 2 + 19);
     ctx.fillStyle = '#7bed9f';
-    ctx.fillText(String(punti), larghezzaCanvas / 2, altezzaCanvas / 2 + 18);
+    ctx.fillText(q.sottotitolo || '', w / 2, h / 2 + 22);
+    if (datiIngresso && typeof datiIngresso.punteggio === 'number' && indice > 0) {
+      ctx.font = 'bold 11px monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('PUNTI ' + datiIngresso.punteggio + '   VITE ' + datiIngresso.vite, w / 2, h / 2 + 40);
+    }
     ctx.restore();
   }
 
-  function avvia(quadro) {
-    quadro.inizializza(canvas);
-
-    function ciclo() {
-      const pad = leggiGamepad();
-      const sx = input.sx || (pad && pad.sx);
-      const dx = input.dx || (pad && pad.dx);
-      const giu = input.giu || (pad && pad.giu);
-      const corsa = input.corsa || (pad && pad.corsa);
-      const saltoAttuale = input.saltoPremuto || (pad && pad.salto);
-
-      const saltoAppenaPremuto = saltoAttuale && !saltoPrecedente;
-      saltoPrecedente = saltoAttuale;
-
-      quadro.aggiorna(
-        { sx, dx, giu, corsa, saltoAppenaPremuto },
-        { suono, suonoPari, suonoDispari, suonoRinascita, suonoVittoria, canvas }
-      );
-      quadro.disegna(
-        ctx,
-        {
-          disegnaUgo,
-          disegnaCipresso,
-          disegnaSimboloSfondo,
-          disegnaVite,
-          disegnaPunteggio,
-          disegnaGameOver,
-          disegnaVittoria,
-          canvas
-        }
-      );
-
-      requestAnimationFrame(ciclo);
+  function disegnaFine() {
+    var w = canvas.width, h = canvas.height;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 16, 0.86)'; ctx.fillRect(0, 0, w, h);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 30px monospace';
+    testo(ctx, 'FINE', w / 2, 70, '#f5d742', '#1b2b1d');
+    ctx.font = 'bold 12px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('HAI COMPLETATO TUTTI I QUADRI!', w / 2, 94);
+    ctx.fillStyle = '#7bed9f';
+    ctx.fillText('PUNTI ' + (datiFinali.punteggio || 0) + '   VITE ' + (datiFinali.vite || 0), w / 2, 114);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('RICOMINCIARE?', w / 2, 150);
+    var nomi = ['SI', 'NO'], i, bx;
+    ctx.font = 'bold 13px monospace';
+    for (i = 0; i < 2; i++) {
+      bx = w / 4 + i * (w / 2);
+      ctx.fillStyle = (i === scelta) ? '#f5d742' : '#2c3e2e';
+      ctx.fillRect(bx - 78, 164, 156, 32);
+      ctx.fillStyle = (i === scelta) ? '#1b2b1d' : '#9fb5a1';
+      ctx.fillText(nomi[i], bx, 185);
     }
-    requestAnimationFrame(ciclo);
+    ctx.restore();
   }
 
-  return { avvia };
+  function disegnaGrazie() {
+    var w = canvas.width, h = canvas.height;
+    ctx.fillStyle = '#0f1710'; ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 22px monospace';
+    testo(ctx, 'GRAZIE PER AVER GIOCATO!', w / 2, h / 2 - 6, '#f5d742', '#1b2b1d');
+    if (tFine > 40 && lampeggia()) {
+      ctx.font = 'bold 11px monospace';
+      ctx.fillStyle = '#9fb5a1';
+      ctx.fillText('SALTA / TOCCA PER TORNARE AL MENU', w / 2, h / 2 + 30);
+    }
+    ctx.restore();
+  }
+
+  function disegnaPausa() {
+    var w = canvas.width, h = canvas.height;
+    ctx.save();
+    ctx.fillStyle = 'rgba(15, 23, 16, 0.7)'; ctx.fillRect(0, 0, w, h);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 30px monospace';
+    testo(ctx, 'PAUSA', w / 2, h / 2, '#f5d742', '#1b2b1d');
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('PREMI P / II / TOCCA PER CONTINUARE', w / 2, h / 2 + 28);
+    ctx.restore();
+  }
+
+  function disegna() {
+    if (stato === 'titolo') disegnaTitolo();
+    else if (stato === 'grazie') disegnaGrazie();
+    else {
+      q.disegna(ctx, canvas, stato === 'gioco');
+      if (stato === 'fine') disegnaFine();
+      if (inPausa) disegnaPausa();
+    }
+  }
+
+  /* ---------------- RIDIMENSIONAMENTO ---------------- */
+  function ridimensiona() {
+    var W = window.innerWidth || document.documentElement.clientWidth || 480;
+    var H = window.innerHeight || document.documentElement.clientHeight || 360;
+    document.body.style.width = W + 'px';
+    document.body.style.height = H + 'px';
+    var bar = document.getElementById('touch-bar');
+    var bh = bar ? bar.offsetHeight : 0;
+    var maxW = Math.min(W, 960);
+    var maxH = H - bh - 4;
+    var w = maxW - 8, h = Math.floor(w * 9 / 16) + 8;
+    if (h > maxH) { h = maxH; w = Math.floor((h - 8) * 16 / 9) + 8; }
+    if (w < 120) { w = 120; h = 76; }
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    if (bar) bar.style.width = Math.max(w, 300) + 'px';
+  }
+  window.addEventListener('resize', ridimensiona, false);
+  window.addEventListener('orientationchange', function () { setTimeout(ridimensiona, 150); setTimeout(ridimensiona, 500); }, false);
+  window.addEventListener('load', ridimensiona, false);
+
+  /* ---------------- AVVIO ---------------- */
+  function avvia(lista) {
+    quadri = (lista && lista.length !== undefined) ? lista : [lista];
+    indice = 0;
+    ridimensiona();
+    iniziaQuadro({});
+
+    var ultimo = Date.now(), acc = 0;
+    function ciclo() {
+      var ora = Date.now(), dt = ora - ultimo, n = 0;
+      ultimo = ora;
+      if (dt > 250) dt = STEP;
+      if (dt > 15.5 && dt < 18) dt = STEP; // stabilizza schermi a 60Hz
+      acc += dt;
+      while (acc >= STEP - 0.5 && n < 5) { passo(); acc -= STEP; n++; }
+      if (acc < 0) acc = 0;
+      if (n >= 5) acc = 0;
+      disegna();
+      raf(ciclo);
+    }
+    raf(ciclo);
+  }
+
+  return {
+    avvia: avvia, GRAVITA: GRAVITA, dist: dist,
+    creaScintille: creaScintille, aggiornaParticelle: aggiornaParticelle,
+    muoviUgo: muoviUgo, festa: festa, creaTerreno: creaTerreno, nuovoPoligono: nuovoPoligono,
+    disegnaTerreno: disegnaTerreno, disegnaPoligono: disegnaPoligono, disegnaParticelle: disegnaParticelle,
+    disegnaUgoStato: disegnaUgoStato, disegnaScenario: disegnaScenario, disegnaVite: disegnaVite,
+    disegnaPunteggio: disegnaPunteggio, disegnaGameOver: disegnaGameOver, disegnaVittoria: disegnaVittoria
+  };
 })();

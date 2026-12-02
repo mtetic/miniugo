@@ -2,49 +2,48 @@
 <html lang="it">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>UGO - Quadro 01</title>
+<meta http-equiv="X-UA-Compatible" content="IE=edge">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="format-detection" content="telephone=no">
+<title>UGO</title>
 <style>
-  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
-  body {
-    background: #1a241b;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    height: 100vh;
-    overflow: hidden;
-    font-family: monospace;
-  }
-  canvas {
-    background: #87c47c;
-    border: 4px solid #2c3e2e;
-    image-rendering: pixelated;
-    width: 100%;
-    max-width: 960px;
-    aspect-ratio: 16 / 9;
-    display: block;
-  }
-  #touch-bar {
-    width: 100%;
-    max-width: 960px;
-    display: flex;
-    justify-content: space-between;
-    padding: 8px 12px;
-    gap: 10px;
-  }
-  .btn-group { display: flex; gap: 10px; }
-  .t-btn {
-    background: #2c3e2e;
-    color: #fff;
-    border: 2px solid #557558;
-    border-radius: 8px;
-    font-size: 20px;
-    font-weight: bold;
-    padding: 12px 20px;
-    touch-action: manipulation;
-  }
-  .t-btn:active { background: #4a6b4d; }
+ * { -webkit-box-sizing: border-box; box-sizing: border-box; margin: 0; padding: 0;
+     -webkit-user-select: none; -moz-user-select: none; -ms-user-select: none; user-select: none;
+     -webkit-touch-callout: none; -webkit-tap-highlight-color: rgba(0,0,0,0); }
+ html, body { width: 100%; height: 100%; overflow: hidden; background: #1a241b; }
+ body {
+   position: fixed; left: 0; top: 0;
+   display: -webkit-box; display: -webkit-flex; display: -ms-flexbox; display: flex;
+   -webkit-box-orient: vertical; -webkit-flex-direction: column; -ms-flex-direction: column; flex-direction: column;
+   -webkit-box-align: center; -webkit-align-items: center; -ms-flex-align: center; align-items: center;
+   -webkit-box-pack: center; -webkit-justify-content: center; -ms-flex-pack: center; justify-content: center;
+   font-family: monospace;
+   -ms-touch-action: none; touch-action: none;
+ }
+ canvas {
+   background: #87c47c;
+   border: 4px solid #2c3e2e;
+   width: 480px; height: 270px; /* ridimensionato da motore.js */
+   display: block;
+   image-rendering: -moz-crisp-edges; image-rendering: -webkit-optimize-contrast; image-rendering: pixelated;
+ }
+ #touch-bar {
+   width: 480px;
+   display: -webkit-box; display: -webkit-flex; display: -ms-flexbox; display: flex;
+   -webkit-box-pack: justify; -webkit-justify-content: space-between; -ms-flex-pack: justify; justify-content: space-between;
+   padding: 6px 4px;
+ }
+ .btn-group { display: -webkit-box; display: -webkit-flex; display: -ms-flexbox; display: flex; }
+ .t-btn {
+   background: #2c3e2e; color: #fff; border: 2px solid #557558; border-radius: 8px;
+   font-size: 20px; font-weight: bold; font-family: monospace;
+   min-width: 44px; height: 48px; margin: 0 3px; padding: 0 8px;
+   -webkit-appearance: none; appearance: none; outline: none;
+   -ms-touch-action: none; touch-action: none;
+ }
+ .t-btn.attivo { background: #4a6b4d; }
 </style>
 </head>
 <body>
@@ -53,20 +52,27 @@
 
 <div id="touch-bar">
   <div class="btn-group">
-    <button class="t-btn" id="btn-sx">◀</button>
-    <button class="t-btn" id="btn-dx">▶</button>
-    <button class="t-btn" id="btn-giu">▼</button>
+    <button type="button" class="t-btn" data-k="sx">&#9664;</button>
+    <button type="button" class="t-btn" data-k="dx">&#9654;</button>
+    <button type="button" class="t-btn" data-k="giu">&#9660;</button>
   </div>
   <div class="btn-group">
-    <button class="t-btn" id="btn-corsa">Z</button>
-    <button class="t-btn" id="btn-salto">X</button>
+    <button type="button" class="t-btn" data-k="pausa">&#10074;&#10074;</button>
+  </div>
+  <div class="btn-group">
+    <button type="button" class="t-btn" data-k="corsa">Z</button>
+    <button type="button" class="t-btn" data-k="salto">X</button>
   </div>
 </div>
 
+<noscript>Serve JavaScript per giocare.</noscript>
+
 <script src="motore.js"></script>
 <script src="quadro01.js"></script>
+<script src="quadro02.js"></script>
 <script>
-  Motore.avvia(Quadro01);
+  // Per provare solo il secondo quadro: Motore.avvia([Quadro02]);
+  Motore.avvia([Quadro01, Quadro02]);
 </script>
 </body>
 </html>
