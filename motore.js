@@ -166,6 +166,7 @@ var Motore = (function () {
     var c = {
       sx: !!sx, dx: !!dx, giu: !!giu, corsa: !!corsa,
       saltoAppenaPremuto: !!(salto && !prec.salto),
+      corsaEdge: !!(corsa && !prec.corsa),
       azione: !!((salto && !prec.salto) || (corsa && !prec.corsa) || tap),
       sxEdge: !!(sx && !prec.sx), dxEdge: !!(dx && !prec.dx),
       tap: tap, tapX: input.tapX, pausaEdge: !!(pausa && !prec.pausa)
