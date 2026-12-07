@@ -63,6 +63,7 @@ var Motore = (function () {
 
   document.addEventListener('keydown', function (e) {
     var c = e.keyCode || e.which;
+    if (c === 70 && !e.repeat) { schermoIntero(); return; }
     if (mappaTasti[c]) {
       tastiGiu[c] = true;
       sbloccaAudio();
@@ -83,36 +84,50 @@ var Motore = (function () {
     tastiGiu = {}; viaTouch = {}; viaMouse = {}; unisci();
   }, false);
 
+  function trovaK(el) {
+    var k;
+    while (el && el !== document.body) {
+      k = el.getAttribute ? el.getAttribute('data-k') : null;
+      if (k) return k;
+      el = el.parentNode;
+    }
+    return null;
+  }
+  // stato dei pulsanti ricalcolato da TUTTI i tocchi attivi: multi-dito e scivolamento tra pulsanti
   function aggiornaTouch(e) {
     if (e.preventDefault) e.preventDefault();
     sbloccaAudio();
-    var att = {}, i, t, el, k;
-    var ts = e.touches || [];
+    var att = {}, i, k, ts = e.touches || [];
     for (i = 0; i < ts.length; i++) {
-      t = ts[i];
-      el = document.elementFromPoint(t.clientX, t.clientY);
-      while (el && el !== document.body) {
-        k = el.getAttribute ? el.getAttribute('data-k') : null;
-        if (k) { att[k] = true; break; }
-        el = el.parentNode;
-      }
+      k = trovaK(document.elementFromPoint(ts[i].clientX, ts[i].clientY));
+      if (k) att[k] = true;
     }
     viaTouch = att;
     unisci();
   }
+  function fineTouch(e) {
+    aggiornaTouch(e);
+    // lo schermo intero deve partire da un "touchend" (gesto valido per i browser)
+    var ct = e.changedTouches || [], i;
+    for (i = 0; i < ct.length; i++) {
+      if (trovaK(document.elementFromPoint(ct[i].clientX, ct[i].clientY)) === 'schermo') { schermoIntero(); break; }
+    }
+  }
   function legaBarra() {
-    var bar = document.getElementById('touch-bar');
-    if (!bar) return;
     var opz = { passive: false };
-    bar.addEventListener('touchstart', aggiornaTouch, opz);
-    bar.addEventListener('touchmove', aggiornaTouch, opz);
-    bar.addEventListener('touchend', aggiornaTouch, opz);
-    bar.addEventListener('touchcancel', aggiornaTouch, opz);
+    document.addEventListener('touchstart', function (e) { impostaTouch(true); aggiornaTouch(e); }, opz);
+    document.addEventListener('touchmove', aggiornaTouch, opz);
+    document.addEventListener('touchend', fineTouch, opz);
+    document.addEventListener('touchcancel', aggiornaTouch, opz);
     var bt = document.querySelectorAll('.t-btn'), i;
     for (i = 0; i < bt.length; i++) {
       (function (b) {
         var k = b.getAttribute('data-k');
-        b.addEventListener('mousedown', function (e) { e.preventDefault(); sbloccaAudio(); viaMouse[k] = true; unisci(); }, false);
+        if (k === 'schermo') {
+          b.addEventListener('click', function () { schermoIntero(); }, false);
+        } else {
+          b.addEventListener('mousedown', function (e) { e.preventDefault(); sbloccaAudio(); viaMouse[k] = true; unisci(); }, false);
+        }
       })(bt[i]);
     }
     document.addEventListener('mouseup', function () { viaMouse = {}; unisci(); }, false);
@@ -339,7 +354,37 @@ var Motore = (function () {
     }
   }
 
-  function muoviUgo(ugo, c, suonoFn, quota, bloccato, minX, maxX, part) {
+  // Blocchi solidi opzionali {x,y,w,h}: Ugo ci sbatte la testa da sotto, ci si ferma di lato, ci cammina sopra.
+  // Segnali per il quadro: ugo.suBlocco (sta sopra un blocco), ugo.atterratoSu (blocco su cui e' appena atterrato),
+  // ugo.testaSbattuta (ha battuto la testa).
+  function risolviBlocchi(ugo, blocchi, x0, y0, eraSu, suonoFn) {
+    var i, b, L, R, T, Bt, pL = x0 + 4, pR = x0 + 20, pT = y0, pB = y0 + 30;
+    for (i = 0; i < blocchi.length; i++) {
+      b = blocchi[i];
+      L = ugo.x + 4; R = ugo.x + 20; T = ugo.y; Bt = ugo.y + 30;
+      if (R > b.x && L < b.x + b.w && Bt > b.y && T < b.y + b.h) {
+        if (pB <= b.y + 0.01) {                         // da sopra: ci atterra
+          ugo.y = b.y - 30; ugo.vy = 0; ugo.saltiUsati = 0; ugo.suBlocco = true;
+          if (!eraSu) ugo.atterratoSu = b;
+        } else if (pT >= b.y + b.h - 0.01) {            // da sotto: sbatte la testa e ricade
+          ugo.y = b.y + b.h;
+          if (ugo.vy < 0) {
+            if (ugo.vy < -2) suonoFn(120, 0.09, 'square', 70, 0.12);
+            ugo.vy = 0;
+            ugo.testaSbattuta = true;
+          }
+        } else if (pR <= b.x + 0.01) {                  // da sinistra
+          ugo.x = b.x - 20; ugo.vx = 0;
+        } else if (pL >= b.x + b.w - 0.01) {            // da destra
+          ugo.x = b.x + b.w - 4; ugo.vx = 0;
+        } else {                                        // caso limite: lo mette sopra
+          ugo.y = b.y - 30; ugo.vy = 0; ugo.suBlocco = true;
+        }
+      }
+    }
+  }
+
+  function muoviUgo(ugo, c, suonoFn, quota, bloccato, minX, maxX, part, blocchi) {
     var aTerra = ugo.y >= quota(ugo.x + 12) - 30;
     if (bloccato) {
       ugo.vx = 0; ugo.passo = 0; ugo.abbassato = false; ugo.scivolataTimer = 0;
@@ -373,19 +418,23 @@ var Motore = (function () {
           ugo.vx = 0; ugo.passo = 0;
         }
       }
-      if (c.saltoAppenaPremuto && ugo.saltiUsati < 3) {
+      // ugo.saltiInfiniti = true (quadro 4): si puo' saltare quante volte si vuole
+      if (c.saltoAppenaPremuto && (ugo.saltiInfiniti || ugo.saltiUsati < 3)) {
         ugo.abbassato = false;
         ugo.scivolataTimer = 0;
         ugo.vy = SPINTA_SALTO;
-        ugo.saltiUsati++;
+        ugo.saltiUsati = Math.min(3, ugo.saltiUsati + 1);
         suonoFn([330, 490, 660][ugo.saltiUsati - 1], 0.12);
       }
     }
+    var x0 = ugo.x, y0 = ugo.y, eraSu = !!ugo.suBlocco;
+    ugo.suBlocco = false;
     ugo.x += ugo.vx;
     ugo.vy += GRAVITA;
     ugo.y += ugo.vy;
     if (ugo.x < minX) ugo.x = minX;
     if (ugo.x > maxX) ugo.x = maxX;
+    if (blocchi && blocchi.length) risolviBlocchi(ugo, blocchi, x0, y0, eraSu, suonoFn);
     var yn = quota(ugo.x + 12);
     if (ugo.y >= yn - 30) { ugo.y = yn - 30; ugo.vy = 0; ugo.saltiUsati = 0; }
   }
@@ -794,26 +843,133 @@ var Motore = (function () {
     }
   }
 
-  /* ---------------- RIDIMENSIONAMENTO ---------------- */
+  /* ---------------- LAYOUT, SCHERMO INTERO, AVVISI ---------------- */
+  var haTouch = false, timerAvviso = null, avvisoRotazione = false;
+  var SVG_ENTRA = '<svg viewBox="0 0 24 24"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" fill="none" stroke="#fff" stroke-width="2.6"/></svg>';
+  var SVG_ESCI = '<svg viewBox="0 0 24 24"><path d="M9 3v6H3M21 9h-6V3M15 21v-6h6M3 15h6v6" fill="none" stroke="#fff" stroke-width="2.6"/></svg>';
+  var giaFull = !!(window.navigator && window.navigator.standalone) ||
+                !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+
+  function avviso(t, ms) {
+    var el = document.getElementById('avviso');
+    if (!el) return;
+    el.innerHTML = t;
+    el.style.display = 'block';
+    if (timerAvviso) clearTimeout(timerAvviso);
+    timerAvviso = setTimeout(function () { el.style.display = 'none'; }, ms || 3500);
+  }
+
+  function elFull() {
+    return document.fullscreenElement || document.webkitFullscreenElement ||
+           document.mozFullScreenElement || document.msFullscreenElement || null;
+  }
+  function noFullscreen() {
+    avviso('Schermo intero non disponibile su questo browser.<br>Su iPhone: Condividi &gt; Aggiungi alla schermata Home', 6000);
+  }
+  function schermoIntero() {
+    var de = document.documentElement, rq, ex, pr;
+    try {
+      if (elFull()) {
+        ex = document.exitFullscreen || document.webkitExitFullscreen || document.mozCancelFullScreen || document.msExitFullscreen;
+        if (ex) ex.call(document);
+      } else {
+        rq = de.requestFullscreen || de.webkitRequestFullscreen || de.mozRequestFullScreen || de.msRequestFullscreen;
+        if (!rq) { noFullscreen(); return; }
+        pr = rq.call(de);
+        if (pr && pr.then) {
+          pr.then(function () {
+            try { if (screen.orientation && screen.orientation.lock) screen.orientation.lock('landscape')['catch'](function () {}); } catch (e2) {}
+          }, noFullscreen);
+        }
+      }
+    } catch (e) { noFullscreen(); }
+  }
+  function aggiornaIconaSchermo() {
+    var bt = document.querySelectorAll('.t-btn'), i;
+    for (i = 0; i < bt.length; i++) {
+      if (bt[i].getAttribute('data-k') === 'schermo') bt[i].innerHTML = elFull() ? SVG_ESCI : SVG_ENTRA;
+    }
+    setTimeout(ridimensiona, 120);
+  }
+  var evFull = ['fullscreenchange', 'webkitfullscreenchange', 'mozfullscreenchange', 'MSFullscreenChange'], ef;
+  for (ef = 0; ef < evFull.length; ef++) document.addEventListener(evFull[ef], aggiornaIconaSchermo, false);
+
+  function impostaTouch(v) {
+    if (haTouch === v) return;
+    haTouch = v;
+    ridimensiona();
+  }
+
+  function pos(b, x, y, w, h) {
+    if (!b) return;
+    b.style.display = 'block';
+    b.style.left = Math.round(x) + 'px';
+    b.style.top = Math.round(y) + 'px';
+    b.style.width = Math.round(w) + 'px';
+    b.style.height = Math.round(h) + 'px';
+    b.style.fontSize = Math.round(Math.min(w, h) * 0.42) + 'px';
+    b.style.lineHeight = Math.round(h - 4) + 'px';
+    b.style.borderRadius = Math.round(Math.min(w, h) * 0.22) + 'px';
+  }
+  function nascondi(b) { if (b) b.style.display = 'none'; }
+
+  // Smartphone in orizzontale: gioco a tutta altezza e controlli grandi SOVRAPPOSTI al gioco.
+  // Smartphone in verticale: gioco in alto, controlli grandi nello spazio sotto.
+  // Computer: gioco grande al centro, solo pausa e schermo intero sotto.
   function ridimensiona() {
     var W = window.innerWidth || document.documentElement.clientWidth || 480;
     var H = window.innerHeight || document.documentElement.clientHeight || 360;
     document.body.style.width = W + 'px';
     document.body.style.height = H + 'px';
-    var bar = document.getElementById('touch-bar');
-    var bh = bar ? bar.offsetHeight : 0;
-    var maxW = Math.min(W, 960);
-    var maxH = H - bh - 4;
-    var w = maxW - 8, h = Math.floor(w * 9 / 16) + 8;
-    if (h > maxH) { h = maxH; w = Math.floor((h - 8) * 16 / 9) + 8; }
-    if (w < 120) { w = 120; h = 76; }
-    canvas.style.width = w + 'px';
-    canvas.style.height = h + 'px';
-    if (bar) bar.style.width = Math.max(w, 300) + 'px';
+    var bt = document.querySelectorAll('.t-btn'), mp = {}, i;
+    for (i = 0; i < bt.length; i++) mp[bt[i].getAttribute('data-k')] = bt[i];
+    var R = 16 / 9, w, h, cx, cy, s, g, m, p, A, y0, big;
+    var movimento = ['sx', 'dx', 'giu', 'corsa', 'salto'];
+
+    if (!haTouch) {
+      for (i = 0; i < movimento.length; i++) nascondi(mp[movimento[i]]);
+      w = Math.min(W - 16, (H - 80) * R);
+      if (w < 160) w = Math.min(W, 160);
+      h = w / R; cx = (W - w) / 2; cy = Math.max(4, (H - 70 - h) / 2);
+      p = 48;
+      pos(mp.pausa, W / 2 - p - 6, cy + h + 10, p, p);
+      pos(mp.schermo, W / 2 + 6, cy + h + 10, p, p);
+    } else if (W >= H) {
+      w = Math.min(W, H * R); h = w / R; cx = (W - w) / 2; cy = (H - h) / 2;
+      s = Math.max(54, Math.min(H * 0.28, W * 0.1)); g = s * 0.12; m = s * 0.18; big = s * 1.15;
+      pos(mp.sx, m, H - m - s, s, s);
+      pos(mp.dx, m + s + g, H - m - s, s, s);
+      pos(mp.giu, m + (s + g) / 2, H - m - 2 * s - g, s, s);
+      pos(mp.salto, W - m - big, H - m - big, big, big);
+      pos(mp.corsa, W - m - big - g - s, H - m - s, s, s);
+      p = Math.max(40, s * 0.55);
+      pos(mp.pausa, W / 2 - p - g, H - m - p, p, p);
+      pos(mp.schermo, W / 2 + g, H - m - p, p, p);
+    } else {
+      w = W; h = w / R; cx = 0; cy = 0; A = H - h;
+      s = Math.min(W * 0.2, A * 0.28); g = s * 0.1; m = W * 0.03; y0 = H - m - s;
+      pos(mp.sx, m, y0, s, s);
+      pos(mp.dx, m + s + g, y0, s, s);
+      pos(mp.giu, m + (s + g) / 2, y0 - s - g, s, s);
+      pos(mp.salto, W - m - s, y0, s, s);
+      pos(mp.corsa, W - m - 2 * s - g, y0, s, s);
+      p = Math.min(56, A * 0.1);
+      pos(mp.pausa, W / 2 - p - 8, h + 14, p, p);
+      pos(mp.schermo, W / 2 + 8, h + 14, p, p);
+      if (!avvisoRotazione) { avvisoRotazione = true; avviso('Ruota il telefono in orizzontale per un gioco pi&ugrave; grande', 4500); }
+    }
+    if (giaFull) nascondi(mp.schermo);
+    else if (mp.schermo && mp.schermo.innerHTML === '') mp.schermo.innerHTML = elFull() ? SVG_ESCI : SVG_ENTRA;
+
+    canvas.style.left = Math.round(cx) + 'px';
+    canvas.style.top = Math.round(cy) + 'px';
+    canvas.style.width = Math.round(w) + 'px';
+    canvas.style.height = Math.round(h) + 'px';
   }
   window.addEventListener('resize', ridimensiona, false);
   window.addEventListener('orientationchange', function () { setTimeout(ridimensiona, 150); setTimeout(ridimensiona, 500); }, false);
   window.addEventListener('load', ridimensiona, false);
+  if (('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (navigator.msMaxTouchPoints > 0)) haTouch = true;
 
   /* ---------------- AVVIO ---------------- */
   function avvia(lista) {

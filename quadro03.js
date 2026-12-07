@@ -1,10 +1,12 @@
-/* QUADRO 03 - ES5 */
+/* QUADRO 03 - ES5
+   Quadro scritto a mano (non a dati): usa solo gli attrezzi comuni di Motore.
+   Adattato alla nuova architettura. */
 var Quadro03 = (function () {
   'use strict';
   var M = Motore;
 
   var TOTALE_ESERCIZI = 15;
-  var TEMPO_ESERCIZIO = 1200; // 20 secondi a 60 fps
+  var TEMPO_ESERCIZIO = 1200; // 20 secondi a 60 fps (il motore ora gira a passo fisso di 60 Hz)
   var OPS = ['+', '-', '×', ':'];
   var BERSAGLI_SIMBOLI = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '-', '×', ':'];
 
@@ -27,6 +29,7 @@ var Quadro03 = (function () {
   var rispostaComposta = '';
   var flashColore = null, flashTimer = 0;
   var testiFlut = [];
+  var esito = null, shakeUgo = 0, bordoFlash = null;   // feedback giusto/sbagliato
 
   function quotaTerra() {
     return 232;
@@ -63,20 +66,46 @@ var Quadro03 = (function () {
     return { a: a, op: op, b: b, res: res, holeType: rnd(0, 3) };
   }
 
-  function valoreAtteso(p) {
-    if (p.holeType === 0) return String(p.a);
-    if (p.holeType === 2) return String(p.b);
-    if (p.holeType === 3) return String(p.res);
-    return p.op;
+  // Una risposta e' giusta se rende VERA l'uguaglianza: vale per qualunque numero/segno che funzioni.
+  function calcOk(op, a, b, r) {
+    if (op === '+') return a + b === r;
+    if (op === '-') return a - b === r;
+    if (op === '×') return a * b === r;
+    return b !== 0 && a / b === r;
+  }
+
+  function numeroValido(p, n) {
+    if (p.holeType === 0) return calcOk(p.op, n, p.b, p.res);
+    if (p.holeType === 2) return calcOk(p.op, p.a, n, p.res);
+    if (p.holeType === 3) return calcOk(p.op, p.a, p.b, n);
+    return false;
   }
 
   function operatoriValidi(p) {
-    var valide = [];
-    if (p.a + p.b === p.res) valide.push('+');
-    if (p.a - p.b === p.res) valide.push('-');
-    if (p.a * p.b === p.res) valide.push('×');
-    if (p.b !== 0 && p.a / p.b === p.res) valide.push(':');
+    var valide = [], i;
+    for (i = 0; i < OPS.length; i++) {
+      if (calcOk(OPS[i], p.a, p.b, p.res)) valide.push(OPS[i]);
+    }
     return valide;
+  }
+
+  // il numero scritto finora (es. "1") puo' ancora diventare una risposta valida aggiungendo cifre?
+  function puoDiventareValido(p, s) {
+    var d, t;
+    if (s.length >= 3) return false;
+    for (d = 0; d <= 9; d++) {
+      t = s + d;
+      if (numeroValido(p, Number(t)) || puoDiventareValido(p, t)) return true;
+    }
+    return false;
+  }
+
+  // tutte le risposte giuste (come testo), per mostrarne una quando si sbaglia
+  function risposteValide(p) {
+    var v = [], n;
+    if (p.holeType === 1) return operatoriValidi(p);
+    for (n = 0; n <= 100; n++) { if (numeroValido(p, n)) v.push(String(n)); }
+    return v;
   }
 
   function costruisciBersagli(w) {
@@ -95,7 +124,8 @@ var Quadro03 = (function () {
         y: 44,
         w: Math.max(24, Math.floor(spazio - 3)),
         h: 24,
-        colpitoTimer: 0
+        colpitoTimer: 0,
+        esito: ''
       });
     }
   }
@@ -139,6 +169,12 @@ var Quadro03 = (function () {
     testiFlut = [];
     flashColore = null;
     flashTimer = 0;
+    problema = null;
+    ultimoProblema = null;
+    rispostaComposta = '';
+    esito = null;
+    shakeUgo = 0;
+    bordoFlash = null;
 
     blocchiTerreno = M.creaTerreno(canvas.width + 32, quotaTerra);
     cipressi = [
@@ -171,64 +207,89 @@ var Quadro03 = (function () {
     costruisciBersagli(canvas.width);
   }
 
-  function registraEsito(ok, sys, xFx, yFx) {
+  // Fase di esito: l'equazione resta sullo schermo completata (verde = giusto, rosso = sbagliato)
+  function registraEsito(ok, sys, xFx, yFx, risposta, bannerCustom, tentativo) {
+    var v, risolta, dettaglio = '';
     if (ok) {
       punteggio += 10;
-      flashColore = 'rgba(123, 237, 159, 0.25)';
-      flashTimer = 10;
-      M.creaScintille(particelle, xFx, yFx, '#7bed9f', 18, 4.5);
-      testiFlut.push({ x: xFx, y: yFx + 16, t: 45, s: '+10', col: '#7bed9f' });
+      flashColore = 'rgba(123, 237, 159, 0.34)';
+      flashTimer = 16;
+      M.creaScintille(particelle, xFx, yFx, '#7bed9f', 26, 5);
+      M.creaScintille(particelle, ugo.x + 12, ugo.y, '#f5d742', 14, 4);
+      testiFlut.push({ x: xFx, y: yFx + 16, t: 55, s: '+10', col: '#7bed9f' });
       sys.suonoPari();
+      sys.suono(1046, 0.14, 'triangle', 1568, 0.12);
+      ugo.vy = -4.6;
+      risolta = formattaOperazione(problema, risposta);
     } else {
       erroriCommessi++;
       punteggio = Math.max(0, punteggio - 5);
-      flashColore = 'rgba(255, 71, 87, 0.28)';
-      flashTimer = 12;
-      M.creaScintille(particelle, xFx, yFx, '#ff4757', 18, 4.5);
-      testiFlut.push({ x: xFx, y: yFx + 16, t: 45, s: '-5', col: '#ff4757' });
+      flashColore = 'rgba(255, 71, 87, 0.36)';
+      flashTimer = 18;
+      shakeUgo = 26;
+      M.creaScintille(particelle, xFx, yFx, '#ff4757', 24, 5);
+      testiFlut.push({ x: xFx, y: yFx + 16, t: 55, s: '-5', col: '#ff4757' });
       sys.suonoDispari();
+      sys.suono(110, 0.3, 'sawtooth', 70, 0.12);
+      v = risposteValide(problema);
+      risolta = formattaOperazione(problema, v.length ? v[0] : '?');
+      if (problema.holeType === 2 && problema.op === ':' && tentativo === '0') dettaglio = 'NON SI DIVIDE PER ZERO';
+      else if (v.length === 1) dettaglio = 'ERA: ' + v[0];
+      else if (v.length >= 2 && v.length <= 3) dettaglio = 'ERA: ' + v.join(' O ');
+      else dettaglio = 'ERA UN ALTRO NUMERO';
     }
-    prossimoEsercizio(sys);
+    bordoFlash = { col: ok ? '#7bed9f' : '#ff4757', t: ok ? 40 : 60 };
+    esito = { ok: ok, t: ok ? 40 : 62, tmax: ok ? 40 : 62, testo: risolta,
+              banner: bannerCustom || (ok ? 'GIUSTO!' : 'SBAGLIATO!'), dettaglio: dettaglio };
+    proiettile = null;
+    rispostaComposta = '';
+  }
+
+  function coloraBersaglio(b, tipo) {
+    b.colpitoTimer = 32;
+    b.esito = tipo;
   }
 
   function gestisciColpo(bersaglio, sys) {
-    bersaglio.colpitoTimer = 14;
-    var val = bersaglio.val;
-    var isOp = bersaglio.isOp;
+    var val = bersaglio.val, isOp = bersaglio.isOp, ok, candidato, n;
 
     if (problema.holeType === 1) {
       if (!isOp) {
-        registraEsito(false, sys, bersaglio.x, bersaglio.y);
+        coloraBersaglio(bersaglio, 'no');
+        registraEsito(false, sys, bersaglio.x, bersaglio.y, undefined, undefined, val);
         return;
       }
-      var valide = operatoriValidi(problema);
-      registraEsito(valide.indexOf(val) !== -1, sys, bersaglio.x, bersaglio.y);
+      ok = operatoriValidi(problema).indexOf(val) !== -1;
+      coloraBersaglio(bersaglio, ok ? 'ok' : 'no');
+      registraEsito(ok, sys, bersaglio.x, bersaglio.y, val, undefined, val);
       return;
     }
 
     if (isOp) {
-      registraEsito(false, sys, bersaglio.x, bersaglio.y);
+      coloraBersaglio(bersaglio, 'no');
+      registraEsito(false, sys, bersaglio.x, bersaglio.y, undefined, undefined, val);
       return;
     }
 
-    var atteso = valoreAtteso(problema);
-    var candidato = rispostaComposta + val;
-
-    if (atteso.length === 1) {
-      registraEsito(candidato === atteso, sys, bersaglio.x, bersaglio.y);
+    // numeri: si accetta la prima cifra (o le cifre composte) che rende vera l'uguaglianza
+    candidato = rispostaComposta + val;
+    if (rispostaComposta === '0') {                       // niente zeri davanti (es. "05")
+      coloraBersaglio(bersaglio, 'no');
+      registraEsito(false, sys, bersaglio.x, bersaglio.y, undefined, undefined, candidato);
       return;
     }
-
-    if (rispostaComposta === '') {
-      if (val !== atteso.charAt(0)) {
-        registraEsito(false, sys, bersaglio.x, bersaglio.y);
-      } else {
-        rispostaComposta = val;
-        M.creaScintille(particelle, bersaglio.x, bersaglio.y, '#f5d742', 10, 3);
-        sys.suono(660, 0.08, 'triangle', 880);
-      }
+    n = Number(candidato);
+    if (numeroValido(problema, n)) {
+      coloraBersaglio(bersaglio, 'ok');
+      registraEsito(true, sys, bersaglio.x, bersaglio.y, candidato);
+    } else if (candidato.charAt(0) !== '0' && puoDiventareValido(problema, candidato)) {
+      rispostaComposta = candidato;                       // risposta a due/tre cifre: aspetto la prossima
+      coloraBersaglio(bersaglio, 'parz');
+      M.creaScintille(particelle, bersaglio.x, bersaglio.y, '#f5d742', 10, 3);
+      sys.suono(660, 0.08, 'triangle', 880);
     } else {
-      registraEsito(candidato === atteso, sys, bersaglio.x, bersaglio.y);
+      coloraBersaglio(bersaglio, 'no');
+      registraEsito(false, sys, bersaglio.x, bersaglio.y, undefined, undefined, candidato);
     }
   }
 
@@ -247,6 +308,8 @@ var Quadro03 = (function () {
     }
 
     if (flashTimer > 0) flashTimer--;
+    if (shakeUgo > 0) shakeUgo--;
+    if (bordoFlash) { bordoFlash.t--; if (bordoFlash.t <= 0) bordoFlash = null; }
     for (i = testiFlut.length - 1; i >= 0; i--) {
       testiFlut[i].y -= 0.65;
       testiFlut[i].t--;
@@ -280,13 +343,13 @@ var Quadro03 = (function () {
       return;
     }
 
-    if (ugo.y < quotaTerra() - 30) {
+    if (ugo.vy !== 0 || ugo.y < quotaTerra() - 30) {      // anche il saltello di gioia quando indovini
       ugo.vy += M.GRAVITA;
       ugo.y += ugo.vy;
       if (ugo.y >= quotaTerra() - 30) { ugo.y = quotaTerra() - 30; ugo.vy = 0; ugo.saltiUsati = 0; }
     }
 
-    var velAng = 0.036;
+    var velAng = 0.022;      // mirino piu' lento: un tocco rapido non salta i bersagli
     if (c.sx && !c.dx) {
       angoloFreccia -= velAng;
       ugo.dir = -1;
@@ -302,7 +365,7 @@ var Quadro03 = (function () {
     var baseX = ugo.x + 12;
     var baseY = ugo.y + 8;
 
-    if (c.corsaEdge && !proiettile && statoQuadro === 'gioco') {
+    if (c.corsaEdge && !proiettile && !esito && statoQuadro === 'gioco') {
       var velColpo = 7.4;
       proiettile = {
         x: baseX + Math.cos(angoloFreccia) * 20,
@@ -336,23 +399,25 @@ var Quadro03 = (function () {
       }
     }
 
-    if (statoQuadro === 'gioco') {
+    if (esito) {
+      esito.t--;
+      if (esito.t <= 0) {
+        esito = null;
+        prossimoEsercizio(sys);
+      }
+    } else if (statoQuadro === 'gioco') {
       timerEsercizio--;
       if (timerEsercizio <= 0) {
-        erroriCommessi++;
-        flashColore = 'rgba(255, 71, 87, 0.22)';
-        flashTimer = 10;
-        sys.suonoDispari();
-        prossimoEsercizio(sys);
+        registraEsito(false, sys, canvas.width * 0.5, 110, undefined, 'TEMPO SCADUTO!', '');
       }
     }
 
     M.aggiornaParticelle(particelle);
   }
 
-  function formattaOperazione(p) {
+  function formattaOperazione(p, riempi) {
     if (!p) return '';
-    var buco = rispostaComposta !== '' ? (rispostaComposta + '_') : '?';
+    var buco = (riempi !== undefined) ? riempi : (rispostaComposta !== '' ? (rispostaComposta + '_') : '?');
     var opStr = p.op === '-' ? '−' : p.op;
     var parti = [
       p.holeType === 0 ? '[' + buco + ']' : String(p.a),
@@ -384,7 +449,7 @@ var Quadro03 = (function () {
     if (ctx.setLineDash) ctx.setLineDash([4, 4]);
     ctx.beginPath();
     ctx.moveTo(16, 0);
-    ctx.lineTo(175, 0);
+    ctx.lineTo(143, 0);      // 4/5 della lunghezza precedente
     ctx.stroke();
     if (ctx.setLineDash) ctx.setLineDash([]);
 
@@ -408,7 +473,7 @@ var Quadro03 = (function () {
   }
 
   function disegna(ctx, canvas) {
-    var i, b;
+    var i, b, sh = shakeUgo > 0 ? Math.round(Math.sin(shakeUgo * 1.6) * 3) : 0;
     ctx.fillStyle = '#9bd1e5';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -433,26 +498,33 @@ var Quadro03 = (function () {
         b = bersagli[i];
         var bx = Math.round(b.x - b.w * 0.5);
         var by = Math.round(b.y - b.h * 0.5);
+        var colB = b.esito === 'ok' ? '#7bed9f' : (b.esito === 'no' ? '#ff4757' : '#f5d742');
+        if (b.colpitoTimer > 0) {
+          var gr = (32 - b.colpitoTimer) * 0.7;
+          ctx.save();
+          ctx.globalAlpha = b.colpitoTimer / 32;
+          ctx.strokeStyle = colB;
+          ctx.lineWidth = 3;
+          ctx.strokeRect(bx - gr, by - gr, b.w + gr * 2, b.h + gr * 2);
+          ctx.restore();
+        }
         ctx.fillStyle = '#1b2b1d';
         ctx.fillRect(bx - 1, by - 1, b.w + 2, b.h + 2);
-        if (b.colpitoTimer > 0) {
-          ctx.fillStyle = '#ffffff';
-        } else {
-          ctx.fillStyle = b.isOp ? '#1e3a8a' : '#2c3e2e';
-        }
+        ctx.fillStyle = b.colpitoTimer > 0 ? colB : (b.isOp ? '#1e3a8a' : '#2c3e2e');
         ctx.fillRect(bx, by, b.w, b.h);
-        ctx.fillStyle = b.colpitoTimer > 0 ? '#1b2b1d' : (b.isOp ? '#93c5fd' : '#f5d742');
+        ctx.fillStyle = b.colpitoTimer > 0 ? '#141a16' : (b.isOp ? '#93c5fd' : '#f5d742');
         ctx.fillText(b.val === '-' ? '−' : b.val, Math.round(b.x), Math.round(b.y) + 1);
       }
       ctx.restore();
 
       if (problema && statoQuadro === 'gioco') {
         var boxX = 12, boxY = 92, boxW = 176, boxH = 54;
+        var colBox = esito ? (esito.ok ? '#7bed9f' : '#ff4757') : '#f5d742';
         ctx.save();
-        ctx.fillStyle = 'rgba(20, 28, 22, 0.86)';
+        ctx.fillStyle = esito ? (esito.ok ? 'rgba(20, 70, 40, 0.92)' : 'rgba(90, 20, 28, 0.92)') : 'rgba(20, 28, 22, 0.86)';
         ctx.fillRect(boxX, boxY, boxW, boxH);
-        ctx.strokeStyle = '#f5d742';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = colBox;
+        ctx.lineWidth = esito ? 4 : 2;
         ctx.strokeRect(boxX, boxY, boxW, boxH);
 
         ctx.font = 'bold 10px monospace';
@@ -465,16 +537,18 @@ var Quadro03 = (function () {
         ctx.fillStyle = '#2c3e2e';
         ctx.fillRect(tbX, tbY, tbW, 7);
         ctx.fillStyle = perc < 0.25 ? '#ff4757' : '#f5d742';
-        ctx.fillRect(tbX, tbY, Math.round(tbW * perc), 7);
+        ctx.fillRect(tbX, tbY, Math.round(tbW * (esito ? 0 : perc)), 7);
 
         ctx.font = 'bold 16px monospace';
         ctx.textAlign = 'center';
-        ctx.fillStyle = '#ffffff';
-        ctx.fillText(formattaOperazione(problema), boxX + boxW * 0.5, boxY + 38);
+        ctx.fillStyle = esito ? colBox : '#ffffff';
+        ctx.fillText(esito ? esito.testo : formattaOperazione(problema), boxX + boxW * 0.5, boxY + 38);
         ctx.restore();
       }
 
+      ugo.x += sh;
       disegnaAttrezzo(ctx, ugo.x + 12, ugo.y + 8, angoloFreccia);
+      ugo.x -= sh;
 
       if (proiettile) {
         ctx.save();
@@ -490,7 +564,9 @@ var Quadro03 = (function () {
     }
 
     M.disegnaParticelle(ctx, particelle);
+    ugo.x += sh;
     M.disegnaUgoStato(ctx, ugo, null, 0);
+    ugo.x -= sh;
 
     for (i = 0; i < testiFlut.length; i++) {
       ctx.save();
@@ -509,6 +585,40 @@ var Quadro03 = (function () {
       ctx.fillRect(0, 0, canvas.width, canvas.height);
     }
 
+    if (bordoFlash) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, bordoFlash.t / 20);
+      ctx.strokeStyle = bordoFlash.col;
+      ctx.lineWidth = 8;
+      ctx.strokeRect(4, 4, canvas.width - 8, canvas.height - 8);
+      ctx.restore();
+    }
+    if (esito) {
+      var kk = Math.min(1, (esito.tmax - esito.t) / 8);
+      var cxE = Math.round(canvas.width * 0.68), colE = esito.ok ? '#7bed9f' : '#ff4757';
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, esito.t / 10);
+      ctx.fillStyle = '#141a16';
+      ctx.beginPath(); ctx.arc(cxE + 2, 108, 20 * (0.6 + 0.4 * kk), 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = colE;
+      ctx.beginPath(); ctx.arc(cxE, 106, 20 * (0.6 + 0.4 * kk), 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 5; ctx.lineCap = 'round';
+      ctx.beginPath();
+      if (esito.ok) { ctx.moveTo(cxE - 9, 106); ctx.lineTo(cxE - 2, 114); ctx.lineTo(cxE + 10, 97); }
+      else { ctx.moveTo(cxE - 8, 98); ctx.lineTo(cxE + 8, 114); ctx.moveTo(cxE + 8, 98); ctx.lineTo(cxE - 8, 114); }
+      ctx.stroke();
+      ctx.textAlign = 'center';
+      ctx.font = 'bold ' + Math.round(24 * (0.7 + 0.3 * kk)) + 'px monospace';
+      ctx.fillStyle = '#141a16'; ctx.fillText(esito.banner, cxE + 2, 154);
+      ctx.fillStyle = colE; ctx.fillText(esito.banner, cxE, 152);
+      if (esito.dettaglio) {
+        ctx.font = 'bold 12px monospace';
+        ctx.fillStyle = '#141a16'; ctx.fillText(esito.dettaglio, cxE + 1, 173);
+        ctx.fillStyle = '#ffffff'; ctx.fillText(esito.dettaglio, cxE, 172);
+      }
+      ctx.restore();
+    }
+
     M.disegnaVite(ctx, vite);
     M.disegnaPunteggio(ctx, punteggio, canvas.width);
 
@@ -519,6 +629,7 @@ var Quadro03 = (function () {
   return {
     titolo: 'QUADRO 3',
     sottotitolo: 'LE QUATTRO OPERAZIONI',
+    musica: 0,
     inizializza: inizializza,
     aggiorna: aggiorna,
     disegna: disegna
