@@ -1,8 +1,4 @@
-/* QUADRO 04 - Scaletta di 3 punti, salti infiniti, ordine delle operazioni (ES5 puro)
-   Quadro scritto a mano.
-   L'espressione e' una SBARRA SOLIDA a mezz'aria: da sotto Ugo ci sbatte la testa e ricade; per superarla
-   deve salire di lato (saltando piu' in alto) e poi ATTERRARE sul tasto giallo sopra il segno giusto.
-   L'ordine corretto delle operazioni e' calcolato dalla struttura dell'espressione. */
+/* QUADRO 04 - Ordine delle operazioni, sbarra solida, precisione sull'operazione e vite (ES5 puro) */
 var Quadro04 = (function () {
   'use strict';
   var M = Motore;
@@ -10,26 +6,27 @@ var Quadro04 = (function () {
   var W = 480, H = 270;
   var LUNGHEZZA = 640;
   var TEMPO_ESP = 20 * 60;            // 20 secondi a 60 passi/s
-  var T_ENTRA = 36, T_RISOLVI = 48, T_APPLICA = 22, T_COMPLETO = 100, T_SCADUTO = 90, T_SBLOCCO = 90;
-  // sbarra: fascia dei tasti in alto (18 px) + riga del testo sotto. Larghezza fissa, cosi' resta solida sempre uguale.
+  var T_ENTRA = 36, T_RISOLVI = 48, T_APPLICA = 22, T_COMPLETO = 100, T_SCADUTO = 90;
+  // sbarra: fascia dei tasti in alto (18 px) + riga del testo sotto. Larghezza fissa.
   var BAR = { x: 80, y: 116, w: 320, h: 46 };
   var Y_TESTO = 157, Y_MSG = 76;
   var VERDE = '#7bed9f', ROSSO = '#ff4757', GIALLO = '#f5d742';
 
   var dati = {}, ugo = {}, terreno = [], simboli = [], cipressi = [], particelle = [], testiFlut = [];
-  var oggettiScala = [];
-  var fase = 'scala';      // 'scala' | 'sblocco' | 'tut0' | 'gioco' | 'finito'
-  var stadio = 'entra';    // dentro tut0/gioco: 'entra' | 'attesa' | 'risolvi' | 'completo' | 'scaduto'
+  var fase = 'gioco';      // 'gioco' | 'finito' | 'gameover'
+  var stadio = 'entra';    // 'entra' | 'attesa' | 'risolvi' | 'completo' | 'scaduto'
   var tStadio = 0, tickAnim = 0;
-  var livelloEsp = 0;
+  var livelloEsp = 1;
   var expr = null, testo = '', fs = 20, charW = 12, ox = 0;
   var ops = [], opsUscita = [], validi = {}, idSuggerito = -1;
   var nodoRis = null, ultimaFoglia = null;
-  var evidenze = [];       // evidenziazioni colorate dentro l'espressione
-  var msg = null;          // messaggio { s, col, t, tmax, size }
+  var evidenze = [];
+  var msg = null;
   var timerEsp = 0;
   var flashCol = null, flashTimer = 0;
   var timerFine = 0, perfetta = true;
+  var fantasma = null, rinascita = 0;
+  var ultimoSegnoMD = '', ultimoSegnoPM = '';
   var nid = 1;
 
   function quota(x) {
@@ -39,7 +36,6 @@ var Quadro04 = (function () {
   }
 
   function randInt(a, b) { return a + Math.floor(Math.random() * (b - a + 1)); }
-  function scegli(lista) { return lista[Math.floor(Math.random() * lista.length)]; }
 
   /* ---------------- ESPRESSIONI (alberi) ---------------- */
   function F(n) { return { foglia: true, val: n, id: nid++ }; }
@@ -49,86 +45,236 @@ var Quadro04 = (function () {
     if (op === '*') return a * b;
     return a / b;
   }
-  function B(op, s, d, par) { return { foglia: false, op: op, sin: s, des: d, par: !!par, val: calcola(op, s.val, d.val), id: nid++ }; }
+  function B(op, s, d, par) {
+    return { foglia: false, op: op, sin: s, des: d, par: !!par, val: calcola(op, s.val, d.val), id: nid++ };
+  }
   function opSimbolo(op) { return op === '*' ? '\u00d7' : (op === '/' ? ':' : op); }
   function mul(a1, a2, b1, b2) { return B('*', F(randInt(a1, a2)), F(randInt(b1, b2))); }
   function div(q1, q2, d1, d2) { var q = randInt(q1, q2), d = randInt(d1, d2); return B('/', F(q * d), F(d)); }
-  // c x d : e  (intero), da sinistra a destra
   function mulDiv() {
     var c = randInt(2, 6), d = randInt(2, 5), e = randInt(0, 1) ? c : d;
     return B('/', B('*', F(c), F(d)), F(e));
   }
 
-  /* x e : stanno SEMPRE dopo le altre operazioni scritte (quando possibile): fissa l'idea che si fanno per prime */
+  function prossimoMD() {
+    var op = ultimoSegnoMD === '*' ? '/' : (ultimoSegnoMD === '/' ? '*' : (randInt(0, 1) === 0 ? '*' : '/'));
+    ultimoSegnoMD = op;
+    return op;
+  }
+
+  function prossimoPM(preferito) {
+    var op = preferito;
+    if (!op) {
+      op = ultimoSegnoPM === '+' ? '-' : (ultimoSegnoPM === '-' ? '+' : (randInt(0, 1) === 0 ? '+' : '-'));
+    }
+    ultimoSegnoPM = op === '+' ? '-' : '+';
+    return op;
+  }
+
+  // Costruisce un blocco moltiplicazione o divisione con valore intero positivo >= 2
+  function creaMD(op, maxVal) {
+    var q, d, a, b, tent;
+    for (tent = 0; tent < 30; tent++) {
+      if (op === '*') {
+        a = randInt(2, 6);
+        b = randInt(2, 5);
+        if (!maxVal || a * b <= maxVal) return B('*', F(a), F(b));
+      } else {
+        d = randInt(2, 6);
+        q = randInt(2, 7);
+        a = q * d;
+        if (!maxVal || q <= maxVal) return B('/', F(a), F(d));
+      }
+    }
+    return op === '*' ? B('*', F(2), F(3)) : B('/', F(12), F(3));
+  }
+
+  // Livello 4: [op1] [blocco MD con parentesi attorno a + o -] [op2] [numero]
+  // Es. 5 + 30 : (9 - 3) - 9  oppure  12 - (4 + 2) x 3 + 5
+  function generaLivello4() {
+    var op1 = prossimoPM();
+    var op2 = op1 === '+' ? '-' : '+';
+    var md = prossimoMD();
+    var dopoPar = randInt(0, 1) === 1;
+    var parNode, bloccoPar, k, x, y, rimasto, num1, num2;
+
+    for (var tent = 0; tent < 40; tent++) {
+      var pmPar = randInt(0, 1) === 0 ? '+' : '-';
+      if (md === '*') {
+        k = randInt(2, 5);
+        if (pmPar === '+') {
+          x = randInt(2, 7);
+          y = randInt(2, 7);
+          parNode = B('+', F(x), F(y), true);
+        } else {
+          y = randInt(2, 6);
+          x = y + randInt(2, 6);
+          parNode = B('-', F(x), F(y), true);
+        }
+        bloccoPar = dopoPar ? B('*', parNode, F(k)) : B('*', F(k), parNode);
+      } else {
+        k = randInt(2, 5);
+        if (pmPar === '+') {
+          var tot = k * randInt(2, 6);
+          x = randInt(1, tot - 1);
+          y = tot - x;
+          parNode = B('+', F(x), F(y), true);
+        } else {
+          var diff = k * randInt(2, 6);
+          y = randInt(2, 6);
+          x = y + diff;
+          parNode = B('-', F(x), F(y), true);
+        }
+        // Divisione con parentesi: numero / (a ± b) con quoziente intero >= 2
+        var q = randInt(2, 6);
+        bloccoPar = B('/', F(q * parNode.val), parNode);
+      }
+
+      if (op1 === '+') {
+        num1 = randInt(3, 14);
+        rimasto = num1 + bloccoPar.val;
+        if (op2 === '-') {
+          num2 = randInt(2, Math.max(2, rimasto - 2));
+          if (rimasto - num2 >= 1) return B('-', B('+', F(num1), bloccoPar), F(num2));
+        } else {
+          num2 = randInt(2, 12);
+          return B('+', B('+', F(num1), bloccoPar), F(num2));
+        }
+      } else {
+        // op1 === '-': num1 - bloccoPar deve restare >= 2 per poter poi fare '-' o '+'
+        rimasto = randInt(3, 14);
+        num1 = rimasto + bloccoPar.val;
+        if (num1 <= 45) {
+          if (op2 === '+') {
+            num2 = randInt(2, 12);
+            return B('+', B('-', F(num1), bloccoPar), F(num2));
+          } else {
+            num2 = randInt(2, Math.max(2, rimasto - 1));
+            if (rimasto - num2 >= 1) return B('-', B('-', F(num1), bloccoPar), F(num2));
+          }
+        }
+      }
+    }
+
+    return B('-', B('+', F(5), B('/', F(30), B('-', F(9), F(3), true))), F(9));
+  }
+
+  // Livello 5: come il livello 4 ma con un'operazione in più dentro la parentesi
+  // Es. 20 - (19 - 3 x 4) x 2 + 8
+  function generaLivello5() {
+    var op1 = prossimoPM();
+    var op2 = op1 === '+' ? '-' : '+';
+    var md = prossimoMD();
+    var dopoPar = randInt(0, 1) === 1;
+    var parNode, bloccoPar, k, subMD, x, y, rimasto, num1, num2;
+
+    for (var tent = 0; tent < 50; tent++) {
+      var pmInt = randInt(0, 1) === 0 ? '+' : '-';
+      var subOp = prossimoMD();
+      subMD = creaMD(subOp, 18);
+
+      if (md === '*') {
+        k = randInt(2, 4);
+        if (pmInt === '-') {
+          // x - (a * b) oppure (a * b) - y
+          if (randInt(0, 1) === 0) {
+            x = subMD.val + randInt(2, 10);
+            parNode = B('-', F(x), subMD, true);
+          } else {
+            if (subMD.val <= 3) continue;
+            y = randInt(1, subMD.val - 1);
+            parNode = B('-', subMD, F(y), true);
+          }
+        } else {
+          x = randInt(2, 12);
+          parNode = randInt(0, 1) === 0 ? B('+', F(x), subMD, true) : B('+', subMD, F(x), true);
+        }
+        if (parNode.val < 2 || parNode.val > 25) continue;
+        bloccoPar = dopoPar ? B('*', parNode, F(k)) : B('*', F(k), parNode);
+      } else {
+        k = randInt(2, 5);
+        if (pmInt === '-') {
+          if (randInt(0, 1) === 0) {
+            x = subMD.val + randInt(2, 10);
+            parNode = B('-', F(x), subMD, true);
+          } else {
+            if (subMD.val <= 3) continue;
+            y = randInt(1, subMD.val - 1);
+            parNode = B('-', subMD, F(y), true);
+          }
+        } else {
+          x = randInt(2, 10);
+          parNode = randInt(0, 1) === 0 ? B('+', F(x), subMD, true) : B('+', subMD, F(x), true);
+        }
+        if (parNode.val < 2 || parNode.val > 18) continue;
+        bloccoPar = B('/', F(k * parNode.val), parNode);
+      }
+
+      if (bloccoPar.val > 60) continue;
+
+      if (op1 === '+') {
+        num1 = randInt(3, 15);
+        rimasto = num1 + bloccoPar.val;
+        if (op2 === '-') {
+          num2 = randInt(2, Math.max(2, rimasto - 2));
+          if (rimasto - num2 >= 1) return B('-', B('+', F(num1), bloccoPar), F(num2));
+        } else {
+          num2 = randInt(2, 12);
+          return B('+', B('+', F(num1), bloccoPar), F(num2));
+        }
+      } else {
+        rimasto = randInt(4, 16);
+        num1 = rimasto + bloccoPar.val;
+        if (num1 <= 75) {
+          if (op2 === '+') {
+            num2 = randInt(2, 12);
+            return B('+', B('-', F(num1), bloccoPar), F(num2));
+          } else {
+            num2 = randInt(2, Math.max(2, rimasto - 1));
+            if (rimasto - num2 >= 1) return B('-', B('-', F(num1), bloccoPar), F(num2));
+          }
+        }
+      }
+    }
+
+    return B('+', B('-', F(20), B('*', B('-', F(19), B('*', F(3), F(4))), F(2))), F(8));
+  }
+
+  /* Livelli 1, 2 e 3 come da originale; livelli 4 e 5 come richiesto */
   function generaEspressione(liv) {
     var a, b, c, d, m, m1, pa, pb, X, k;
-    if (liv === 1) {                       // a + b x c   a - b : c   ...
+    if (liv === 1) {
       m = randInt(0, 1) === 0 ? mul(2, 8, 2, 7) : div(2, 8, 2, 9);
       if (randInt(0, 1) === 0) return B('+', F(randInt(3, 18)), m);
       return B('-', F(m.val + randInt(2, 15)), m);
     }
     if (liv === 2) {
       k = randInt(0, 2);
-      if (k === 0) {                       // a + b - c x d
+      if (k === 0) {
         m = mul(2, 6, 2, 5); b = randInt(2, 9); a = m.val + randInt(2, 10);
         return B('-', B('+', F(a), F(b)), m);
       }
-      if (k === 1) {                       // a - b + c : d
+      if (k === 1) {
         m = div(2, 6, 2, 6); a = randInt(8, 25); b = randInt(2, a - 2);
         return B('+', B('-', F(a), F(b)), m);
       }
-      m = mul(2, 6, 2, 5); a = randInt(7, 22);  // a - b + c x d
+      m = mul(2, 6, 2, 5); a = randInt(7, 22);
       b = randInt(2, a - 2);
       return B('+', B('-', F(a), F(b)), m);
     }
     if (liv === 3) {
-      if (randInt(0, 1) === 0) {           // a - b + c x d : e
+      if (randInt(0, 1) === 0) {
         m = mulDiv(); a = randInt(6, 20); b = randInt(2, a - 2);
         return B('+', B('-', F(a), F(b)), m);
       }
-      m = mul(2, 6, 2, 5);                 // a + b - c + d x e
+      m = mul(2, 6, 2, 5);
       a = randInt(2, 9); b = randInt(2, 9); c = randInt(1, a + b - 1);
       return B('+', B('-', B('+', F(a), F(b)), F(c)), m);
     }
-    if (liv === 4) {                       // una parentesi, 4 operazioni
-      k = randInt(0, 2);
-      if (k === 0) {                       // a - (b + c) + d x e
-        m = mul(2, 6, 2, 5); b = randInt(2, 7); c = randInt(2, 7); a = b + c + randInt(2, 12);
-        return B('+', B('-', F(a), B('+', F(b), F(c), true)), m);
-      }
-      if (k === 1) {                       // a + (b - c) + d : e
-        m = div(2, 6, 2, 6); b = randInt(4, 12); c = randInt(1, b - 1); a = randInt(2, 9);
-        return B('+', B('+', F(a), B('-', F(b), F(c), true)), m);
-      }
-      pa = B('+', F(randInt(2, 8)), F(randInt(2, 8)), true);   // (a + b) - c + d x e
-      c = randInt(1, pa.val - 1); m = mul(2, 6, 2, 5);
-      return B('+', B('-', pa, F(c)), m);
-    }
-    k = randInt(0, 2);                     // livello 5: una parentesi, 5 operazioni
-    if (k === 0) {                         // a + (b - c) + d x e : f
-      m = mulDiv(); b = randInt(4, 12); c = randInt(1, b - 1); a = randInt(2, 9);
-      pb = B('-', F(b), F(c), true);
-      return B('+', B('+', F(a), pb), m);
-    }
-    if (k === 1) {                         // (a + b x c) - d + e : f
-      m1 = mul(2, 5, 2, 5);
-      pa = B('+', F(randInt(2, 8)), m1, true);
-      d = randInt(2, Math.max(2, pa.val - 2));
-      return B('+', B('-', pa, F(d)), div(2, 5, 2, 5));
-    }
-    // a - (b + c) + d - e x f
-    b = randInt(2, 6); c = randInt(2, 6); a = b + c + randInt(4, 10); d = randInt(2, 9);
-    X = a - (b + c) + d;
-    m = mul(2, 5, 2, 4);
-    for (k = 0; k < 40 && m.val >= X; k++) m = mul(2, 5, 2, 4);
-    if (m.val >= X) m = mul(2, 2, 2, 2);
-    return B('-', B('+', B('-', F(a), B('+', F(b), F(c), true)), F(d)), m);
+    if (liv === 4) return generaLivello4();
+    return generaLivello5();
   }
 
-  // espressione guidata del tutorial: 9 - 4 + 2
-  function creaEspressione0() { return B('+', B('-', F(9), F(4)), F(2)); }
-
-  // scrive l'espressione in "out.s" e ricorda dove sta ogni pezzo: _a/_b = inizio/fine, _o = posizione del segno
   function rendi(n, out) {
     var a = out.s.length;
     if (n.par) out.s += '(';
@@ -151,9 +297,6 @@ var Quadro04 = (function () {
     listaOps(n.sin, arr); arr.push(n); listaOps(n.des, arr);
   }
 
-  /* Ordine delle operazioni, calcolato dalla struttura:
-     rango 0 = x : dentro parentesi, 1 = + - dentro parentesi, 2 = x : fuori, 3 = + - fuori.
-     Si puo' fare solo un'operazione con entrambi i numeri pronti e di rango minimo. */
   function raccogli(n, inPar, lista) {
     if (n.foglia) return;
     var ip = inPar || n.par;
@@ -215,8 +358,8 @@ var Quadro04 = (function () {
     ops = nuovi;
   }
 
-  function caricaEspressione(liv, tut) {
-    expr = tut ? creaEspressione0() : generaEspressione(liv);
+  function caricaEspressione(liv) {
+    expr = generaEspressione(liv);
     ops = []; opsUscita = []; evidenze = [];
     ricalcola(true);
     stadio = 'entra'; tStadio = 0;
@@ -226,21 +369,22 @@ var Quadro04 = (function () {
 
   function mostra(s, col, t, size) { msg = { s: s, col: col, t: t, tmax: t, size: size || 12 }; }
 
-  function penalita(x, y) {
+  function perdiVita(sys, x, y) {
     perfetta = false;
+    dati.vite = Math.max(0, (dati.vite || 0) - 1);
     dati.punteggio = Math.max(0, (dati.punteggio || 0) - 10);
-    testiFlut.push({ x: x, y: y, t: 55, s: '-10', col: ROSSO });
-    flashCol = 'rgba(255, 71, 87, 0.22)';
-    flashTimer = 14;
-  }
-
-  function resetScala() {
-    var qBase = quota(110);
-    oggettiScala = [
-      { x: 115, y: qBase - 46, baseY: qBase - 46, r: 9, preso: false, fase: 0 },
-      { x: 185, y: qBase - 92, baseY: qBase - 92, r: 9, preso: false, fase: 1.4 },
-      { x: 255, y: qBase - 138, baseY: qBase - 138, r: 9, preso: false, fase: 2.8 }
-    ];
+    testiFlut.push({ x: x, y: y, t: 55, s: '-1 VITA', col: ROSSO });
+    flashCol = 'rgba(255, 71, 87, 0.28)';
+    flashTimer = 16;
+    if (dati.vite <= 0) {
+      fase = 'gameover';
+      timerFine = 0;
+      sys.suonoGameOver();
+      sys.musica(false);
+    } else {
+      fantasma = { x: ugo.x, y: ugo.y, dir: ugo.dir, timer: 38, durata: 38 };
+      M.creaScintille(particelle, ugo.x + 12, ugo.y + 12, '#dfe6e9', 14, 3);
+    }
   }
 
   function inizializza(canvas, ingressi) {
@@ -253,24 +397,18 @@ var Quadro04 = (function () {
     simboli = [{ x: 90, y: 36, scala: 0.75 }, { x: 310, y: 48, scala: 0.65 }, { x: 500, y: 32, scala: 0.8 }];
     cipressi = [{ x: 60, yTerra: quota(60), scala: 0.8 }, { x: 430, yTerra: quota(430), scala: 0.9 }];
     particelle = []; testiFlut = [];
-    ugo = { x: 40, y: quota(40) - 30, vx: 0, vy: 0, dir: 1, passo: 0, abbassato: false, scivolataTimer: 0,
-            saltiUsati: 0, saltiInfiniti: false, invincibile: 0, suBlocco: false, atterratoSu: null, testaSbattuta: false };
-    resetScala();
-    fase = 'scala'; stadio = 'entra'; tStadio = 0; livelloEsp = 0;
+    ugo = {
+      x: 40, y: quota(40) - 30, vx: 0, vy: 0, dir: 1, passo: 0, abbassato: false, scivolataTimer: 0,
+      saltiUsati: 0, saltiInfiniti: false, invincibile: 0, suBlocco: false, atterratoSu: null, testaSbattuta: false
+    };
+    fase = 'gioco'; stadio = 'entra'; tStadio = 0; livelloEsp = 1;
+    ultimoSegnoMD = ''; ultimoSegnoPM = '';
+    fantasma = null; rinascita = 0;
     expr = null; ops = []; opsUscita = []; validi = {}; evidenze = []; msg = null;
     timerEsp = 0; flashCol = null; flashTimer = 0;
     timerFine = 0; perfetta = true; tickAnim = 0;
-    mostra('PRENDI I 3 PUNTI SENZA TOCCARE TERRA', '#ffffff', 300, 12);
-  }
-
-  // quando compare la sbarra, Ugo non deve trovarsi dentro: lo rimetto a terra di lato
-  function sgombra() {
-    var L = ugo.x + 4, R = ugo.x + 20;
-    if (R > BAR.x && L < BAR.x + BAR.w && ugo.y + 30 > BAR.y && ugo.y < BAR.y + BAR.h) {
-      ugo.x = (ugo.x + 12 < W / 2) ? 36 : W - 60;
-      ugo.y = quota(ugo.x + 12) - 30; ugo.vx = 0; ugo.vy = 0;
-      M.creaScintille(particelle, ugo.x + 12, ugo.y + 15, '#ffffff', 12, 3);
-    }
+    caricaEspressione(1);
+    mostra('ATTERRA SULL\'OPERAZIONE GIUSTA', '#ffffff', 220, 11);
   }
 
   /* ---------------- AGGIORNAMENTO ---------------- */
@@ -294,7 +432,7 @@ var Quadro04 = (function () {
     mostra('SBAGLIATO!', ROSSO, 60, 14);
     sys.suonoDispari();
     M.creaScintille(particelle, o.x, BAR.y + 8, ROSSO, 12, 3.5);
-    if (fase === 'gioco') penalita(o.x, BAR.y - 6);
+    perdiVita(sys, o.x, BAR.y - 6);
   }
 
   function aggiornaOps() {
@@ -316,9 +454,22 @@ var Quadro04 = (function () {
     }
   }
 
+  // Ritorna il tasto se Ugo non ha piu' di meta' dei piedi fuori dalla zona dell'operazione.
+  // Tasto largo 24px (±12px dal centro), piedi centrati in feetX: margine di tolleranza 15px.
+  function trovaTastoCentrato(feetX) {
+    var i, migliore = null, distMin = 15, d;
+    for (i = 0; i < ops.length; i++) {
+      d = Math.abs(feetX - ops[i].x);
+      if (d <= distMin) {
+        distMin = d;
+        migliore = ops[i];
+      }
+    }
+    return migliore;
+  }
+
   function aggiorna(c, sys) {
-    var i, obj, o, presiTutti, avevaQualcosa, feetX, trovato, atterrato;
-    var conSbarra = (fase === 'tut0' || fase === 'gioco');
+    var i, o, feetX, trovato, atterrato;
 
     tickAnim++;
     if (flashTimer > 0) flashTimer--;
@@ -329,66 +480,42 @@ var Quadro04 = (function () {
     }
     if (msg) { msg.t--; if (msg.t <= 0) msg = null; }
 
-    if (fase === 'finito') {
+    if (fase === 'finito' || fase === 'gameover') {
       timerFine++;
-      M.festa(ugo, quota, perfetta, timerFine, 0, sys.canvas, particelle);
-      if (timerFine === 1) sys.musica(false);
-      if (timerFine === 12) sys.suonoVittoria(perfetta);
-      if (timerFine > 70 && c.azione) sys.quadroFinito({ vite: dati.vite, punteggio: dati.punteggio, bonusPerfetto: perfetta });
+      if (fase === 'finito') {
+        M.festa(ugo, quota, perfetta, timerFine, 0, sys.canvas, particelle);
+        if (timerFine === 1) sys.musica(false);
+        if (timerFine === 12) sys.suonoVittoria(perfetta);
+        if (timerFine > 70 && c.azione) sys.quadroFinito({ vite: dati.vite, punteggio: dati.punteggio, bonusPerfetto: perfetta });
+      } else if (timerFine > 50 && c.azione) {
+        sys.ricominciaQuadro();
+      }
       return;
     }
 
+    if (fantasma) {
+      fantasma.y -= 1.35;
+      fantasma.x += Math.sin(fantasma.timer * 0.25) * 0.6;
+      fantasma.timer--;
+      if (fantasma.timer <= 0) {
+        fantasma = null;
+        rinascita = 24;
+        ugo.invincibile = 85;
+        ugo.vx = 0; ugo.vy = 0; ugo.scivolataTimer = 0; ugo.abbassato = false;
+        sys.suonoRinascita();
+      }
+      return;
+    }
+
+    if (rinascita > 0) rinascita--;
+    if (ugo.invincibile > 0) ugo.invincibile--;
+
+    ugo.saltiInfiniti = false;
     ugo.atterratoSu = null; ugo.testaSbattuta = false;
-    M.muoviUgo(ugo, c, sys.suono, quota, false, 8, W - 32, particelle, conSbarra ? [BAR] : null);
+    M.muoviUgo(ugo, c, sys.suono, quota, false, 8, W - 32, particelle, [BAR]);
     atterrato = ugo.atterratoSu;
     if (ugo.testaSbattuta) M.creaScintille(particelle, ugo.x + 12, ugo.y, '#ffffff', 6, 2.5);
 
-    /* ----- scaletta ----- */
-    if (fase === 'scala') {
-      presiTutti = true; avevaQualcosa = false;
-      for (i = 0; i < oggettiScala.length; i++) {
-        obj = oggettiScala[i];
-        obj.fase += 0.06;
-        obj.y = obj.baseY + Math.sin(obj.fase) * 4;
-        if (!obj.preso && M.dist(ugo.x + 12, ugo.y + 15, obj.x, obj.y) < 22) {
-          obj.preso = true;
-          sys.suono(580 + i * 110, 0.1, 'triangle', null, 0.11);
-          M.creaScintille(particelle, obj.x, obj.y, VERDE, 12, 3.5);
-          testiFlut.push({ x: obj.x, y: obj.y - 8, t: 40, s: (i + 1) + '/3', col: VERDE });
-        }
-        if (obj.preso) avevaQualcosa = true; else presiTutti = false;
-      }
-      if (presiTutti) {
-        ugo.saltiInfiniti = true;
-        sys.suonoViteExtra();
-        M.creaScintille(particelle, ugo.x + 12, ugo.y + 15, GIALLO, 24, 4.8);
-        flashCol = 'rgba(245, 215, 66, 0.25)'; flashTimer = 14;
-        fase = 'sblocco'; tStadio = 0;
-        mostra('SALTI INFINITI!', GIALLO, T_SBLOCCO, 22);
-        return;
-      }
-      if (avevaQualcosa && ugo.y >= quota(ugo.x + 12) - 30) {
-        for (i = 0; i < oggettiScala.length; i++) oggettiScala[i].preso = false;
-        sys.suono(200, 0.1, 'sawtooth', 120, 0.07);
-        flashCol = 'rgba(255, 71, 87, 0.2)'; flashTimer = 12;
-        mostra('HAI TOCCATO TERRA! RIPROVA', ROSSO, 110, 12);
-      }
-      return;
-    }
-
-    if (fase === 'sblocco') {
-      tStadio++;
-      if (tStadio % 10 === 0) M.creaScintille(particelle, ugo.x + 12, ugo.y + 10, GIALLO, 6, 3);
-      if (tStadio >= T_SBLOCCO) {
-        fase = 'tut0';
-        sgombra();
-        caricaEspressione(0, true);
-        mostra('SALI DI LATO E ATTERRA SUL TASTO GIUSTO: SEGUI LA FRECCIA', '#ffffff', 260, 11);
-      }
-      return;
-    }
-
-    /* ----- espressioni (tutorial e gioco) ----- */
     if (!expr) return;
     aggiornaOps();
     tStadio++;
@@ -399,23 +526,23 @@ var Quadro04 = (function () {
     }
 
     if (stadio === 'attesa') {
-      if (atterrato === BAR) {                         // e' atterrato SOPRA la sbarra: vale solo se e' su un tasto
+      if (atterrato === BAR) {
         feetX = ugo.x + 12;
-        trovato = null;
-        for (i = 0; i < ops.length; i++) {
-          if (Math.abs(feetX - ops[i].x) <= 14) { trovato = ops[i]; break; }
-        }
+        trovato = trovaTastoCentrato(feetX);
         if (trovato) {
-          if (validi[trovato.nodo.id]) giusta(sys, trovato); else sbagliata(sys, trovato);
+          if (validi[trovato.nodo.id]) giusta(sys, trovato);
+          else sbagliata(sys, trovato);
         }
       }
       if (stadio === 'attesa' && fase === 'gioco') {
         timerEsp--;
         if (timerEsp <= 0) {
-          penalita(W / 2, BAR.y - 6);
-          sys.suonoDispari();
-          stadio = 'scaduto'; tStadio = 0;
-          mostra('TEMPO SCADUTO!', ROSSO, T_SCADUTO, 14);
+          perdiVita(sys, W / 2, BAR.y - 6);
+          if (fase !== 'gameover') {
+            sys.suonoDispari();
+            stadio = 'scaduto'; tStadio = 0;
+            mostra('TEMPO SCADUTO!', ROSSO, T_SCADUTO, 14);
+          }
         }
       }
       return;
@@ -432,14 +559,10 @@ var Quadro04 = (function () {
       if (tStadio >= T_RISOLVI) {
         if (expr.foglia) {
           stadio = 'completo'; tStadio = 0;
-          if (fase === 'gioco') {
-            dati.punteggio = (dati.punteggio || 0) + 50;
-            testiFlut.push({ x: W / 2 + 70, y: BAR.y - 14, t: 70, s: '+50', col: GIALLO });
-            flashCol = 'rgba(123, 237, 159, 0.2)'; flashTimer = 14;
-            mostra('ESATTO!', VERDE, T_COMPLETO, 20);
-          } else {
-            mostra('BRAVO! ORA TOCCA A TE', VERDE, T_COMPLETO, 16);
-          }
+          dati.punteggio = (dati.punteggio || 0) + 50;
+          testiFlut.push({ x: W / 2 + 70, y: BAR.y - 14, t: 70, s: '+50', col: GIALLO });
+          flashCol = 'rgba(123, 237, 159, 0.2)'; flashTimer = 14;
+          mostra('ESATTO!', VERDE, T_COMPLETO, 20);
           sys.suonoViteExtra();
         } else {
           stadio = 'attesa'; tStadio = 0;
@@ -450,20 +573,18 @@ var Quadro04 = (function () {
 
     if (stadio === 'completo') {
       if (tStadio >= T_COMPLETO) {
-        if (fase === 'tut0') {
-          fase = 'gioco'; livelloEsp = 1; caricaEspressione(1, false);
-        } else if (livelloEsp < 5) {
-          livelloEsp++; caricaEspressione(livelloEsp, false);
+        if (livelloEsp < 5) {
+          livelloEsp++; caricaEspressione(livelloEsp);
         } else {
           fase = 'finito'; timerFine = 0;
-          ugo.y = quota(ugo.x + 12) - 30; ugo.vy = 0; ugo.suBlocco = false;   // la sbarra sparisce: Ugo torna a terra
+          ugo.y = quota(ugo.x + 12) - 30; ugo.vy = 0; ugo.suBlocco = false;
         }
       }
       return;
     }
 
     if (stadio === 'scaduto') {
-      if (tStadio >= T_SCADUTO) caricaEspressione(livelloEsp, false);
+      if (tStadio >= T_SCADUTO) caricaEspressione(livelloEsp);
     }
   }
 
@@ -475,29 +596,17 @@ var Quadro04 = (function () {
     c.fillStyle = col; c.fillText(s, Math.round(x), Math.round(y));
   }
 
-  function disegnaFrecciaGialla(c, x, y) {
-    var ax = Math.round(x), ay = Math.round(y + Math.sin(tickAnim * 0.18) * 3);
-    c.save();
-    c.fillStyle = '#141a16';
-    c.fillRect(ax - 3, ay - 11, 6, 8);
-    c.beginPath(); c.moveTo(ax - 7, ay - 3); c.lineTo(ax + 7, ay - 3); c.lineTo(ax, ay + 4); c.closePath(); c.fill();
-    c.fillStyle = GIALLO;
-    c.fillRect(ax - 2, ay - 10, 4, 7);
-    c.beginPath(); c.moveTo(ax - 5, ay - 3); c.lineTo(ax + 5, ay - 3); c.lineTo(ax, ay + 2); c.closePath(); c.fill();
-    c.restore();
-  }
-
   function disegnaSbarra(c, alpha) {
     c.save();
     c.globalAlpha = alpha;
     c.fillStyle = '#141a16'; c.fillRect(BAR.x - 2, BAR.y - 2, BAR.w + 4, BAR.h + 4);
     c.fillStyle = '#2c3e2e'; c.fillRect(BAR.x, BAR.y, BAR.w, BAR.h);
-    c.fillStyle = '#1f2d22'; c.fillRect(BAR.x, BAR.y, BAR.w, 18);          // fascia dei tasti
-    c.fillStyle = '#6f9a73'; c.fillRect(BAR.x, BAR.y, BAR.w, 2);           // bordo superiore: ci si cammina sopra
+    c.fillStyle = '#1f2d22'; c.fillRect(BAR.x, BAR.y, BAR.w, 18);
+    c.fillStyle = '#6f9a73'; c.fillRect(BAR.x, BAR.y, BAR.w, 2);
     c.restore();
   }
 
-  function disegnaTasto(c, o, suggerito) {
+  function disegnaTasto(c, o) {
     var sx = o.shake > 0 ? Math.sin(o.shake * 1.3) * 3 : 0;
     var x = Math.round(o.x + sx), y = BAR.y + 1;
     var riempi = GIALLO, testoCol = '#141a16', sc = 1;
@@ -522,7 +631,6 @@ var Quadro04 = (function () {
       c.fillStyle = testoCol; c.fillText(opSimbolo(o.nodo.op), 0, 5);
     }
     c.restore();
-    if (suggerito) disegnaFrecciaGialla(c, x, BAR.y - 14);
   }
 
   function disegnaEspressione(c) {
@@ -558,39 +666,19 @@ var Quadro04 = (function () {
   }
 
   function disegna(c, canvas) {
-    var i, obj, u, sec, perc, bw, sug;
+    var i, u, sec, perc, bw;
 
     c.fillStyle = '#87c47c';
     c.fillRect(0, 0, W, H);
     M.disegnaScenario(c, simboli, cipressi, 0, W);
     M.disegnaTerreno(c, terreno, 0, W, H);
 
-    if (fase === 'scala') {
-      var presi = 0;
-      for (i = 0; i < oggettiScala.length; i++) {
-        obj = oggettiScala[i];
-        c.save();
-        if (obj.preso) {
-          presi++;
-          c.fillStyle = 'rgba(123, 237, 159, 0.35)';
-          c.beginPath(); c.arc(Math.round(obj.x), Math.round(obj.y), obj.r + 3, 0, Math.PI * 2); c.fill();
-        } else {
-          c.fillStyle = GIALLO;
-          c.beginPath(); c.arc(Math.round(obj.x), Math.round(obj.y), obj.r, 0, Math.PI * 2); c.fill();
-          c.strokeStyle = '#1b2b1d'; c.lineWidth = 2; c.stroke();
-        }
-        c.restore();
-      }
-      testoOmbra(c, presi + '/3', W / 2, 44, presi === 3 ? VERDE : '#ffffff', 14);
-    }
-
-    if (expr && (fase === 'tut0' || fase === 'gioco')) {
+    if (expr && fase === 'gioco') {
       disegnaSbarra(c, stadio === 'entra' ? Math.min(1, 0.4 + tStadio / 24) : 1);
       disegnaEspressione(c);
 
-      sug = (fase === 'tut0');       // la freccia guida esiste solo nel livello 0
       for (i = 0; i < ops.length; i++) {
-        disegnaTasto(c, ops[i], sug && stadio === 'attesa' && ops[i].id === idSuggerito);
+        disegnaTasto(c, ops[i]);
       }
       for (i = 0; i < opsUscita.length; i++) {
         u = opsUscita[i];
@@ -604,23 +692,18 @@ var Quadro04 = (function () {
       }
 
       c.save();
-      if (fase === 'gioco') {
-        testoOmbra(c, 'LIVELLO ' + livelloEsp + '/5', W / 2, 20, '#ffffff', 11);
-        sec = Math.max(0, Math.ceil(timerEsp / 60));
-        perc = Math.max(0, timerEsp / TEMPO_ESP);
-        bw = 120;
-        c.fillStyle = '#1b2b1d'; c.fillRect(W / 2 - bw / 2 - 1, 26, bw + 2, 8);
-        c.fillStyle = perc < 0.25 ? ROSSO : GIALLO;
-        c.fillRect(W / 2 - bw / 2, 27, Math.round(bw * perc), 6);
-        testoOmbra(c, sec + 's', W / 2 + bw / 2 + 18, 34, sec <= 4 ? ROSSO : '#ffffff', 11);
-      } else {
-        testoOmbra(c, 'PROVA GUIDATA', W / 2, 20, '#ffffff', 11);
-        testoOmbra(c, 'ORDINE:  ( )   POI  \u00d7 E :   POI  + E -', W / 2, 258, '#ffffff', 10);
-      }
+      testoOmbra(c, 'LIVELLO ' + livelloEsp + '/5', W / 2, 20, '#ffffff', 11);
+      sec = Math.max(0, Math.ceil(timerEsp / 60));
+      perc = Math.max(0, timerEsp / TEMPO_ESP);
+      bw = 120;
+      c.fillStyle = '#1b2b1d'; c.fillRect(W / 2 - bw / 2 - 1, 26, bw + 2, 8);
+      c.fillStyle = perc < 0.25 ? ROSSO : GIALLO;
+      c.fillRect(W / 2 - bw / 2, 27, Math.round(bw * perc), 6);
+      testoOmbra(c, sec + 's', W / 2 + bw / 2 + 18, 34, sec <= 4 ? ROSSO : '#ffffff', 11);
       c.restore();
     }
 
-    M.disegnaUgoStato(c, ugo, null, 0);
+    M.disegnaUgoStato(c, ugo, fantasma, rinascita);
     M.disegnaParticelle(c, particelle);
 
     for (i = 0; i < testiFlut.length; i++) {
@@ -630,10 +713,10 @@ var Quadro04 = (function () {
       c.restore();
     }
 
-    if (msg && fase !== 'finito') {
+    if (msg && fase === 'gioco') {
       c.save();
       c.globalAlpha = Math.min(1, msg.t / 18);
-      testoOmbra(c, msg.s, W / 2, (fase === 'sblocco' || fase === 'scala') ? 90 : Y_MSG, msg.col, msg.size);
+      testoOmbra(c, msg.s, W / 2, Y_MSG, msg.col, msg.size);
       c.restore();
     }
 
@@ -645,12 +728,13 @@ var Quadro04 = (function () {
     M.disegnaVite(c, dati.vite);
     M.disegnaPunteggio(c, dati.punteggio || 0, W);
 
-    if (fase === 'finito') M.disegnaVittoria(c, W, H, dati.punteggio || 0, perfetta, timerFine > 70);
+    if (fase === 'gameover') M.disegnaGameOver(ctx, W, H, dati.punteggio || 0, timerFine > 50);
+    else if (fase === 'finito') M.disegnaVittoria(c, W, H, dati.punteggio || 0, perfetta, timerFine > 70);
   }
 
   return {
     titolo: 'QUADRO 4',
-    sottotitolo: 'SALTI INFINITI E PRECEDENZE',
+    sottotitolo: 'PRECEDENZE DELLE OPERAZIONI',
     musica: 0,
     inizializza: inizializza,
     aggiorna: aggiorna,
