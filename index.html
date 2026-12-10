@@ -33,6 +33,10 @@
    -ms-touch-action: none; touch-action: none;
  }
  .t-btn.attivo { background: rgba(120, 175, 125, 0.78); border-color: #ffffff; }
+ /* levetta virtuale mobile (come Brawl Stars): compare dove appoggi il dito nella meta' scelta dello schermo */
+ #stick { position: fixed; display: none; z-index: 6; pointer-events: none; }
+ #stick svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+ #knob { position: absolute; border-radius: 50%; background: rgba(255,255,255,0.6); border: 3px solid rgba(255,255,255,0.92); }
  .t-btn svg { width: 58%; height: 58%; margin-top: 21%; }
  #avviso {
    position: fixed; left: 50%; top: 10px; z-index: 10; display: none; max-width: 90%;
@@ -48,12 +52,19 @@
 
 <div id="controlli">
   <button type="button" class="t-btn" data-k="sx">&#9664;</button>
-  <button type="button" class="t-btn" data-k="dx">&#9654;</button>
   <button type="button" class="t-btn" data-k="giu">&#9660;</button>
-  <button type="button" class="t-btn" data-k="corsa">Z</button>
+  <button type="button" class="t-btn" data-k="su">&#9650;</button>
+  <button type="button" class="t-btn" data-k="dx">&#9654;</button>
+  <button type="button" class="t-btn" data-k="corsa">C</button>
+  <button type="button" class="t-btn" data-k="fuoco">Z</button>
   <button type="button" class="t-btn" data-k="salto">X</button>
   <button type="button" class="t-btn" data-k="pausa">&#10074;&#10074;</button>
+  <button type="button" class="t-btn" data-k="modo"></button>
   <button type="button" class="t-btn" data-k="schermo"></button>
+</div>
+<div id="stick">
+  <svg viewBox="0 0 100 100"><circle cx="50" cy="50" r="47" fill="rgba(24,38,27,0.45)" stroke="rgba(255,255,255,0.55)" stroke-width="3"/><path d="M12 50l9-7v14zM88 50l-9-7v14zM50 12l-7 9h14zM50 88l-7-9h14z" fill="rgba(255,255,255,0.75)"/></svg>
+  <div id="knob"></div>
 </div>
 <div id="avviso"></div>
 
@@ -70,9 +81,28 @@
 <script charset="UTF-8" src="quadro06.js"></script>
 <script charset="UTF-8" src="quadro07.js"></script>
 <script charset="UTF-8" src="quadro08.js"></script>
+
 <script>
-  // Per provare solo un quadro: Motore.avvia([Quadro02]);
-  Motore.avvia([Quadro01, Quadro02, Quadro03, Quadro04, Quadro05, Quadro06, Quadro07, Quadro08]);
+  // ELENCO DEI QUADRI, in ordine di gioco. Per provarne uno solo lascia solo quello, es. ['Quadro02'].
+  var ELENCO = ['Quadro01', 'Quadro02', 'Quadro03', 'Quadro04', 'Quadro05', 'Quadro06', 'Quadro07', 'Quadro08'];
+
+  // controllo di sicurezza: se manca un file (es. moduli.js) lo dice chiaramente invece di bloccarsi
+  (function () {
+    var file = { Motore: 'motore.js', Moduli: 'moduli.js', Livello: 'livello.js' };
+    var mancanti = [], quadri = [], i, n;
+    for (i = 0; i < ELENCO.length; i++) { file[ELENCO[i]] = ELENCO[i].replace('Quadro', 'quadro') + '.js'; }
+    for (n in file) {
+      if (file.hasOwnProperty(n) && typeof window[n] === 'undefined') mancanti.push(file[n]);
+    }
+    if (mancanti.length) {
+      var el = document.getElementById('avviso');
+      el.innerHTML = 'MANCA O NON FUNZIONA: ' + mancanti.join(', ') + '<br>Mettilo nella stessa cartella di index.html e ricarica (Ctrl+F5)';
+      el.style.display = 'block';
+      return;
+    }
+    for (i = 0; i < ELENCO.length; i++) quadri.push(window[ELENCO[i]]);
+    Motore.avvia(quadri);
+  })();
 </script>
 </body>
 </html>

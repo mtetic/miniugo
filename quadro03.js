@@ -10,7 +10,7 @@ var Quadro03 = (function () {
   var OPS = ['+', '-', '×', ':'];
   var BERSAGLI_SIMBOLI = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '-', '×', ':'];
 
-  var fase = 'cattura'; // 'cattura' | 'sfida'
+  var fase = 'cattura'; // 'cattura' | 'sfida' | 'traguardo'
   var ugo = {}, vite = 4, punteggio = 0, punteggioIniziale = 0, erroriCommessi = 0;
   var blocchiTerreno = [], cipressi = [], simboliSfondo = [], particelle = [];
   var statoQuadro = 'gioco', timerEsultanza = 0, bonusPerfetto = false;
@@ -30,6 +30,7 @@ var Quadro03 = (function () {
   var flashColore = null, flashTimer = 0;
   var testiFlut = [];
   var esito = null, shakeUgo = 0, bordoFlash = null;   // feedback giusto/sbagliato
+  var traguardo = null;                                 // bandiera che fluttua nel cielo a fine quadro
 
   function quotaTerra() {
     return 232;
@@ -133,11 +134,14 @@ var Quadro03 = (function () {
   function prossimoEsercizio(sys) {
     esercizioCorrente++;
     if (esercizioCorrente > TOTALE_ESERCIZI) {
-      statoQuadro = 'vinto';
-      timerEsultanza = 0;
-      bonusPerfetto = erroriCommessi === 0 && punteggio > punteggioIniziale;
-      sys.suonoVittoria(bonusPerfetto);
-      sys.musica(false);
+      // esercizi finiti: compare il traguardo che fluttua nel cielo; Ugo deve toccarlo per chiudere il quadro
+      fase = 'traguardo';
+      traguardo = { x: 240, y: 100, t: 0 };
+      problema = null;
+      proiettile = null;
+      flashColore = 'rgba(245, 215, 66, 0.25)';
+      flashTimer = 14;
+      sys.suonoViteExtra();
       return;
     }
     var p = null, i;
@@ -175,6 +179,7 @@ var Quadro03 = (function () {
     esito = null;
     shakeUgo = 0;
     bordoFlash = null;
+    traguardo = null;
 
     blocchiTerreno = M.creaTerreno(canvas.width + 32, quotaTerra);
     cipressi = [
@@ -319,6 +324,24 @@ var Quadro03 = (function () {
       if (bersagli[i].colpitoTimer > 0) bersagli[i].colpitoTimer--;
     }
 
+    if (fase === 'traguardo') {
+      M.muoviUgo(ugo, c, sys.suono, quotaTerra, false, 6, canvas.width - 30, particelle);
+      traguardo.t++;
+      traguardo.x = canvas.width * 0.5 + Math.sin(traguardo.t * 0.018) * 150;
+      traguardo.y = 100 + Math.sin(traguardo.t * 0.045) * 10;
+      if (M.dist(ugo.x + 12, ugo.y + 15, traguardo.x, traguardo.y + 6) < 30) {
+        statoQuadro = 'vinto';
+        timerEsultanza = 0;
+        bonusPerfetto = erroriCommessi === 0 && punteggio > punteggioIniziale;
+        M.creaScintille(particelle, traguardo.x, traguardo.y, '#f5d742', 30, 5.5);
+        M.creaScintille(particelle, traguardo.x, traguardo.y, '#7bed9f', 20, 4.5);
+        sys.suonoVittoria(bonusPerfetto);
+        sys.musica(false);
+      }
+      M.aggiornaParticelle(particelle);
+      return;
+    }
+
     if (fase === 'cattura') {
       M.muoviUgo(ugo, c, sys.suono, quotaTerra, false, 6, canvas.width - 30, particelle);
 
@@ -365,7 +388,7 @@ var Quadro03 = (function () {
     var baseX = ugo.x + 12;
     var baseY = ugo.y + 8;
 
-    if (c.corsaEdge && !proiettile && !esito && statoQuadro === 'gioco') {
+    if (c.fuocoEdge && !proiettile && !esito && statoQuadro === 'gioco') {
       var velColpo = 7.4;
       proiettile = {
         x: baseX + Math.cos(angoloFreccia) * 20,
@@ -489,6 +512,15 @@ var Quadro03 = (function () {
       ctx.fill();
       ctx.restore();
       disegnaAttrezzo(ctx, attrezzo.x, attrezzo.y, -Math.PI / 2);
+    } else if (fase === 'traguardo') {
+      M.disegnaTraguardoVolante(ctx, traguardo.x, traguardo.y, traguardo.t);
+      ctx.save();
+      ctx.globalAlpha = 0.6 + 0.4 * Math.sin(traguardo.t * 0.15);
+      ctx.textAlign = 'center';
+      ctx.font = 'bold 15px monospace';
+      ctx.fillStyle = '#141a16'; ctx.fillText('PRENDI IL TRAGUARDO!', Math.round(canvas.width / 2) + 1, 61);
+      ctx.fillStyle = '#f5d742'; ctx.fillText('PRENDI IL TRAGUARDO!', Math.round(canvas.width / 2), 60);
+      ctx.restore();
     } else {
       ctx.save();
       ctx.textAlign = 'center';
@@ -630,6 +662,8 @@ var Quadro03 = (function () {
     titolo: 'QUADRO 3',
     sottotitolo: 'LE QUATTRO OPERAZIONI',
     musica: 0,
+    // controlli touch proposti: tasti direzionali ◀ ▶ (per mirare) e pulsante azione (sparo); il giocatore puo' passare alla levetta
+    controlli: { movimento: 'tasti', tasti: ['sx', 'dx'], fuoco: true },
     inizializza: inizializza,
     aggiorna: aggiorna,
     disegna: disegna

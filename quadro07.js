@@ -37,16 +37,17 @@ var Quadro07 = (function () {
   // Boss a ingranaggi cyberpunk
   var bossAttivo = false, boss = null;
   var coppiaIdx = 0, coppiaAttuale = [2, 3], mcmCorretto = 6;
-  var opzioniVerticali = []; // [{ val, x, y, w, h, hitFlash, isMcm }]
+  var opzioniVerticali = []; // [{ val, x, y, w, h, hitFlash, hitCol, isMcm }]
   var timerCoppia = 0, timerLancio = 0, stepLancio = 0;
   var sconfittoTimer = 0, ingranaggioAng = 0;
 
   function quota(x) {
+    var idx, o1, o2;
     if (x < 0) x = 0;
     if (x > LUNGHEZZA) x = LUNGHEZZA;
-    var idx = Math.max(0, Math.floor(x / 40));
-    var o1 = Math.sin(idx * 0.42) * 16;
-    var o2 = Math.cos(idx * 0.19) * 10;
+    idx = Math.max(0, Math.floor(x / 40));
+    o1 = Math.sin(idx * 0.42) * 16;
+    o2 = Math.cos(idx * 0.19) * 10;
     return Math.round((228 - Math.max(0, o1 + o2)) / 8) * 8;
   }
 
@@ -81,9 +82,8 @@ var Quadro07 = (function () {
   // Costruisce 3 numeri in verticale evitando pattern fissi (mai sempre al centro o sempre il maggiore)
   function creaOpzioniVerticali(a, b, idx) {
     var target = mcm(a, b);
-    var distrattori = [], candidati = [], i, d, posMcm, valori = [], yCentri;
+    var distrattori = [], candidati = [], i, j, tmp, d, posMcm, valori = [], yCentri, sceltePos, dIdx, cx;
 
-    // Costruisce distrattori plausibili (anche più grandi o più piccoli del target)
     candidati.push(a);
     candidati.push(b);
     candidati.push(a * b);
@@ -102,20 +102,18 @@ var Quadro07 = (function () {
       if (distrattori.indexOf(d) === -1) distrattori.push(d);
     }
 
-    // Mescola distrattori
     for (i = distrattori.length - 1; i > 0; i--) {
-      var j = Math.floor(Math.random() * (i + 1));
-      var tmp = distrattori[i];
+      j = Math.floor(Math.random() * (i + 1));
+      tmp = distrattori[i];
       distrattori[i] = distrattori[j];
       distrattori[j] = tmp;
     }
 
-    // Posizione dell'mcm: varia ad ogni turno, evitando di restare sempre al centro
-    var sceltePos = [0, 2, 0, 2, 1];
+    sceltePos = [0, 2, 0, 2, 1];
     posMcm = sceltePos[idx % sceltePos.length];
     if (Math.random() < 0.35) posMcm = Math.floor(Math.random() * 3);
 
-    var dIdx = 0;
+    dIdx = 0;
     for (i = 0; i < 3; i++) {
       if (i === posMcm) {
         valori.push({ val: target, isMcm: true });
@@ -124,7 +122,7 @@ var Quadro07 = (function () {
       }
     }
 
-    var cx = boss.x;
+    cx = boss.x;
     yCentri = [boss.y - 26, boss.y, boss.y + 26];
     opzioniVerticali = [];
     for (i = 0; i < 3; i++) {
@@ -151,14 +149,12 @@ var Quadro07 = (function () {
 
   function costruisciMondo() {
     var specs = [
-      // Prima metà (verso sinistra): poligoni pari/dispari, alcuni mobili e triangoli che sparano
       [2120, 4, 0],
       [1980, 3, -0.7, 70],
       [1830, 6, 0],
       [1690, 5, 0.75],
       [1540, 3, 0, 105],
       [1380, 4, -0.8],
-      // Metà percorso (~1200): sfera luminosa per sparare
       [1040, 5, 0.85],
       [910, 3, 0, 80],
       [770, 6, -0.8],
@@ -166,7 +162,7 @@ var Quadro07 = (function () {
       [490, 4, 0],
       [350, 5, -0.85]
     ];
-    var i, s;
+    var i, s, sx;
     blocchi = M.creaTerreno(LUNGHEZZA, quota);
     cipressi = [];
     simboli = [];
@@ -185,7 +181,7 @@ var Quadro07 = (function () {
       poligoni.push(creaPoligonoQuadro(s[0], s[1], s[2], s[3]));
     }
 
-    var sx = Math.round(LUNGHEZZA * 0.5);
+    sx = Math.round(LUNGHEZZA * 0.5);
     sfera = {
       x: sx,
       y: quota(sx) - 34,
@@ -197,8 +193,7 @@ var Quadro07 = (function () {
 
   function avviaBoss(sys) {
     bossAttivo = true;
-    haSparo = true; // assicurato anche se il giocatore ha mancato o preso la sfera
-    // Ferma i poligoni e cancella eventuali spari residui per tenere pulito lo schermo
+    haSparo = true;
     poligoni = [];
     colpiNemici = [];
     colpiUgo = [];
@@ -285,7 +280,7 @@ var Quadro07 = (function () {
     var targetY = ugo.y + 15;
     var dx = targetX - boss.x;
     var dy = targetY - boss.y;
-    var len = Math.max(1, Math.hypot ? Math.hypot(dx, dy) : Math.sqrt(dx * dx + dy * dy));
+    var len = Math.max(1, Math.sqrt(dx * dx + dy * dy));
     var vel = 2.55;
     colpiNemici.push({
       x: boss.x,
@@ -302,7 +297,6 @@ var Quadro07 = (function () {
   function avanzaCoppiaBoss(sys) {
     coppiaIdx++;
     if (coppiaIdx >= N_COPPIE_BOSS) {
-      // Sconfitto: trema, guaisce e scompare con musica trionfale e fuochi d'artificio
       boss.sconfitto = true;
       boss.trema = 55;
       sconfittoTimer = 65;
@@ -324,7 +318,7 @@ var Quadro07 = (function () {
   }
 
   function aggiornaEffetti() {
-    var i, an;
+    var i;
     M.aggiornaParticelle(particelle);
     if (flash > 0) flash--;
     for (i = testiFlut.length - 1; i >= 0; i--) {
@@ -338,7 +332,7 @@ var Quadro07 = (function () {
   }
 
   function aggiorna(c, sys) {
-    var i, j, p, pr, yt, vAng, vSp;
+    var i, j, p, pr, yt, vAng, vSp, maxCam, minX, maxX, desiderataCam, dirSparo, colpitoOpz, opz, angVert, xp, yp, numDaLanciare;
 
     if (stato !== 'gioco') {
       esultanza++;
@@ -377,22 +371,19 @@ var Quadro07 = (function () {
     if (ugo.invincibile > 0) ugo.invincibile--;
     if (cooldownSparo > 0) cooldownSparo--;
 
-    // Limiti orizzontali: come nel Quadro 1, non può tornare indietro verso destra
-    var maxCam = Math.max(0, LUNGHEZZA - W);
-    var minX = cameraX + 6;
-    var maxX = (bossAttivo ? (cameraX + W - 28) : Math.min(LUNGHEZZA - 28, cameraX + W - 28));
+    maxCam = Math.max(0, LUNGHEZZA - W);
+    minX = cameraX + 6;
+    maxX = (bossAttivo ? (cameraX + W - 28) : Math.min(LUNGHEZZA - 28, cameraX + W - 28));
 
     M.muoviUgo(ugo, c, sys.suono, quota, false, minX, maxX, particelle);
 
     if (!bossAttivo) {
-      // Camera segue Ugo verso sinistra e blocca il rientro a destra
-      var desiderataCam = Math.max(0, Math.min(maxCam, ugo.x - W * 0.62));
+      desiderataCam = Math.max(0, Math.min(maxCam, ugo.x - W * 0.62));
       if (desiderataCam < minCameraX) {
         minCameraX = desiderataCam;
       }
       cameraX = minCameraX;
 
-      // Arrivo in fondo a sinistra: ferma la camera e fa comparire il boss
       if (cameraX <= 4 && ugo.x <= W * 0.72) {
         cameraX = 0;
         minCameraX = 0;
@@ -404,7 +395,6 @@ var Quadro07 = (function () {
     hbY = ugo.abbassato ? ugo.y + 21 : ugo.y + 15;
     hbR = ugo.abbassato ? 11 : 15;
 
-    // Raccolta sfera luminosa a metà percorso
     if (!bossAttivo && sfera && !sfera.presa) {
       sfera.fase += 0.08;
       sfera.y = quota(sfera.x) - 34 + Math.sin(sfera.fase) * 4;
@@ -419,9 +409,8 @@ var Quadro07 = (function () {
       }
     }
 
-    // Sparo orizzontale di Ugo (Z / corsaEdge)
-    if (haSparo && c.corsaEdge && cooldownSparo <= 0) {
-      var dirSparo = (ugo.dir >= 0) ? 1 : -1;
+    if (haSparo && (c.fuocoEdge || c.corsaEdge) && cooldownSparo <= 0) {
+      dirSparo = (ugo.dir >= 0) ? 1 : -1;
       colpiUgo.push({
         x: ugo.x + (dirSparo > 0 ? 24 : 0),
         y: ugo.y + 14,
@@ -432,7 +421,6 @@ var Quadro07 = (function () {
       sys.suono(640, 0.07, 'square', 320, 0.07);
     }
 
-    // Aggiornamento proiettili di Ugo
     for (i = colpiUgo.length - 1; i >= 0; i--) {
       pr = colpiUgo[i];
       pr.x += pr.vx;
@@ -442,9 +430,9 @@ var Quadro07 = (function () {
       }
 
       if (bossAttivo && boss && !boss.sconfitto) {
-        var colpitoOpz = false;
+        colpitoOpz = false;
         for (j = 0; j < opzioniVerticali.length; j++) {
-          var opz = opzioniVerticali[j];
+          opz = opzioniVerticali[j];
           if (Math.abs(pr.x - opz.x) <= opz.w * 0.5 + pr.r &&
               Math.abs(pr.y - opz.y) <= opz.h * 0.5 + pr.r) {
             colpiUgo.splice(i, 1);
@@ -469,7 +457,6 @@ var Quadro07 = (function () {
         }
         if (colpitoOpz) continue;
       } else if (!bossAttivo) {
-        // Colpisce i poligoni cattivi (lati dispari) durante il percorso
         for (j = poligoni.length - 1; j >= 0; j--) {
           p = poligoni[j];
           if (!p.buono && M.dist(pr.x, pr.y, p.x, p.y) < 15) {
@@ -485,7 +472,6 @@ var Quadro07 = (function () {
       }
     }
 
-    // Durante il percorso: poligoni fermi/mobili e triangoli che sparano dai vertici
     if (!bossAttivo) {
       for (i = poligoni.length - 1; i >= 0; i--) {
         p = poligoni[i];
@@ -493,19 +479,17 @@ var Quadro07 = (function () {
         if (p.attivo) {
           p.x += p.vx;
           p.y = quota(p.x) - 18;
-          // Piccola oscillazione orizzontale per i poligoni mobili
           if (p.vx !== 0 && (p.x < cameraX + 40 || p.x > cameraX + W - 40)) {
             p.vx = -p.vx;
           }
         }
         p.angolo += 0.015;
 
-        // Triangoli (lati === 3) sparano dai vertici
         if (p.attivo && p.lati === 3 && p.x > cameraX && p.x < cameraX + W) {
           p.timerSparo--;
           if (p.timerSparo <= 0) {
             for (vAng = 0; vAng < 3; vAng++) {
-              var angVert = p.angolo + (vAng * Math.PI * 2) / 3;
+              angVert = p.angolo + (vAng * Math.PI * 2) / 3;
               vSp = 2.05;
               colpiNemici.push({
                 x: p.x + Math.cos(angVert) * 14,
@@ -527,14 +511,14 @@ var Quadro07 = (function () {
             sys.suonoPari();
             poligoni.splice(i, 1);
           } else if (ugo.invincibile === 0 && !fantasma) {
-            var xp = p.x, yp = p.y;
+            xp = p.x;
+            yp = p.y;
             poligoni.splice(i, 1);
             colpisci(xp, yp, sys);
           }
         }
       }
     } else if (boss) {
-      // Aggiornamento boss a ingranaggi cyberpunk
       ingranaggioAng += 0.035;
       if (boss.sconfitto) {
         if (boss.trema > 0) boss.trema--;
@@ -558,10 +542,9 @@ var Quadro07 = (function () {
           sys.musica(false);
         }
       } else {
-        // Lancio alternato della coppia di numeri (es. 2 poi 3) verso Ugo
         timerLancio--;
         if (timerLancio <= 0) {
-          var numDaLanciare = coppiaAttuale[stepLancio % 2];
+          numDaLanciare = coppiaAttuale[stepLancio % 2];
           sparaNumeroBoss(numDaLanciare, sys);
           stepLancio++;
           timerLancio = (stepLancio % 2 === 0) ? 105 : 32;
@@ -569,7 +552,6 @@ var Quadro07 = (function () {
       }
     }
 
-    // Aggiornamento proiettili nemici (spari dei triangoli e numeri del boss)
     for (i = colpiNemici.length - 1; i >= 0; i--) {
       pr = colpiNemici[i];
       pr.x += pr.vx;
@@ -623,26 +605,23 @@ var Quadro07 = (function () {
   function disegnaBossCyberpunk(ctx, b) {
     var sx = b.trema > 0 ? Math.sin(b.trema * 1.9) * 4 : 0;
     var sy = b.trema > 0 ? Math.cos(b.trema * 2.3) * 3 : 0;
-    var bx = b.x + sx, by = b.y + sy, i, opz;
+    var bx = b.x + sx, by = b.y + sy, i, opz, ox, oy;
 
     ctx.save();
-    // Ingranaggi cyberpunk satelliti
     disegnaIngranaggio(ctx, bx - 34, by - 18, 17, 7, 8, ingranaggioAng, '#1e293b', '#38bdf8');
     disegnaIngranaggio(ctx, bx + 34, by - 18, 17, 7, 8, -ingranaggioAng * 1.2, '#1e293b', '#f43f5e');
     disegnaIngranaggio(ctx, bx - 30, by + 22, 14, 5, 7, -ingranaggioAng * 0.9, '#1e293b', '#a855f7');
     disegnaIngranaggio(ctx, bx + 30, by + 22, 14, 5, 7, ingranaggioAng * 1.1, '#1e293b', '#22c55e');
 
-    // Corpo centrale a ingranaggio
     disegnaIngranaggio(ctx, bx, by, 42, 34, 12, ingranaggioAng * 0.5, '#1e293b', '#f5d742');
 
-    // Tre numeri in verticale al centro per scegliere l'mcm
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = 'bold 12px monospace';
     for (i = 0; i < opzioniVerticali.length; i++) {
       opz = opzioniVerticali[i];
-      var ox = Math.round(opz.x + sx);
-      var oy = Math.round(opz.y + sy);
+      ox = Math.round(opz.x + sx);
+      oy = Math.round(opz.y + sy);
       ctx.fillStyle = opz.hitFlash > 0 ? opz.hitCol : '#0f172a';
       ctx.fillRect(ox - opz.w * 0.5, oy - opz.h * 0.5, opz.w, opz.h);
       ctx.lineWidth = 1.5;
@@ -669,7 +648,6 @@ var Quadro07 = (function () {
     M.disegnaScenario(ctx, simboli, cipressi, cameraX, W);
     M.disegnaTerreno(ctx, blocchi, cameraX, W, H);
 
-    // Sfera luminosa a metà percorso
     if (!bossAttivo && sfera && !sfera.presa) {
       ctx.save();
       ctx.beginPath();
@@ -687,14 +665,12 @@ var Quadro07 = (function () {
       ctx.restore();
     }
 
-    // Poligoni del percorso
     for (i = 0; i < poligoni.length; i++) {
       p = poligoni[i];
       if (p.x < cameraX - 40 || p.x > cameraX + W + 40) continue;
       M.disegnaPoligono(ctx, p);
     }
 
-    // Colpi di Ugo
     for (i = 0; i < colpiUgo.length; i++) {
       pr = colpiUgo[i];
       ctx.save();
@@ -708,12 +684,10 @@ var Quadro07 = (function () {
       ctx.restore();
     }
 
-    // Boss a ingranaggi cyberpunk
     if (bossAttivo && boss) {
       disegnaBossCyberpunk(ctx, boss);
     }
 
-    // Colpi nemici (triangoli e numeri lanciati dal boss)
     for (i = 0; i < colpiNemici.length; i++) {
       pr = colpiNemici[i];
       ctx.save();
@@ -779,6 +753,7 @@ var Quadro07 = (function () {
     titolo: 'QUADRO 7',
     sottotitolo: 'IL mcm CYBERPUNK',
     musica: 1,
+    controlli: { movimento: 'levetta', tasti: ['sx', 'giu', 'dx'], fuoco: true },
     inizializza: inizializza,
     aggiorna: aggiorna,
     disegna: disegna

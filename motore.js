@@ -16,6 +16,9 @@ var Motore = (function () {
   var SPINTA_SALTO = -7.6;
   var STEP = 1000 / 60;
   var TITOLO_DUR = 170;
+  var VERSIONE = 'motore-7';
+  // Levetta virtuale sugli schermi touch: 'sx' = a sinistra (come Brawl Stars, pulsanti a destra), 'dx' = a destra
+  var LATO_LEVETTA = 'sx';
 
   function dist(ax, ay, bx, by) {
     var dx = ax - bx, dy = ay - by;
@@ -30,10 +33,15 @@ var Motore = (function () {
   }
 
   /* ---------------- INPUT ---------------- */
-  var input = { sx: false, dx: false, giu: false, corsa: false, salto: false, pausa: false, tap: false, tapX: 0 };
+  var input = { sx: false, dx: false, giu: false, corsa: false, salto: false, pausa: false, su: false, fuoco: false, tap: false, tapX: 0 };
+  // la corsa da touch e da pad e' un INTERRUTTORE: un tocco la accende, un altro la spegne. Da tastiera si tiene premuto C.
+  var corsaToggle = false, ultimoTouchCorsa = false, padCorsaPrec = false;
+  var stick = { id: null, ax: 0, ay: 0, px: 0, py: 0, attivo: false, sx: false, dx: false, giu: false, su: false };
+  var raggioStick = 56, idleX = 70, idleY = 200;
+  var modoMov = 'levetta';        // 'levetta' | 'tasti': controllo di movimento touch in uso nel quadro corrente
   var mappaTasti = {
     37: 'sx', 39: 'dx', 40: 'giu', 65: 'sx', 68: 'dx', 83: 'giu',
-    90: 'corsa', 16: 'corsa', 88: 'salto', 32: 'salto', 38: 'salto',
+    67: 'corsa', 16: 'corsa', 90: 'fuoco', 88: 'salto', 32: 'salto', 38: 'salto',
     80: 'pausa', 27: 'pausa', 13: 'pausa'
   };
   var tastiGiu = {};
@@ -47,17 +55,18 @@ var Motore = (function () {
   }
   var viaTouch = {}, viaMouse = {};
   function unisci() {
-    var nomi = ['sx', 'dx', 'giu', 'corsa', 'salto', 'pausa'], i, n;
-    var kb = { sx: false, dx: false, giu: false, corsa: false, salto: false, pausa: false }, k;
+    var nomi = ['sx', 'dx', 'giu', 'su', 'corsa', 'salto', 'fuoco', 'pausa'], i, n;
+    var kb = { sx: false, dx: false, giu: false, su: false, corsa: false, salto: false, fuoco: false, pausa: false }, k;
     for (k in tastiGiu) { if (tastiGiu.hasOwnProperty(k) && tastiGiu[k]) kb[mappaTasti[k]] = true; }
     for (i = 0; i < nomi.length; i++) {
       n = nomi[i];
-      input[n] = !!(kb[n] || viaTouch[n] || viaMouse[n]);
+      if (n === 'corsa') input[n] = !!kb[n];          // touch/pad: vedi corsaToggle
+      else input[n] = !!(kb[n] || viaTouch[n] || viaMouse[n] || stick[n]);
     }
     var bt = document.querySelectorAll('.t-btn');
     for (i = 0; i < bt.length; i++) {
       n = bt[i].getAttribute('data-k');
-      bt[i].className = (viaTouch[n] || viaMouse[n]) ? 't-btn attivo' : 't-btn';
+      bt[i].className = ((n === 'corsa') ? corsaToggle : (viaTouch[n] || viaMouse[n])) ? 't-btn attivo' : 't-btn';
     }
   }
 
@@ -66,6 +75,7 @@ var Motore = (function () {
     if (c === 70 && !e.repeat) { schermoIntero(); return; }
     if (mappaTasti[c]) {
       tastiGiu[c] = true;
+      if (haTouch && !puntatoreGrezzo) impostaTouch(false);
       sbloccaAudio();
       if (e.preventDefault) e.preventDefault();
       unisci();
@@ -79,9 +89,17 @@ var Motore = (function () {
       unisci();
     }
   }, false);
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (stato === 'gioco') inPausa = true;
+      fermaStick();
+      tastiGiu = {}; viaTouch = {}; viaMouse = {}; ultimoTouchCorsa = false; unisci();
+    }
+  }, false);
   window.addEventListener('blur', function () {
     if (stato === 'gioco') inPausa = true;
-    tastiGiu = {}; viaTouch = {}; viaMouse = {}; unisci();
+    fermaStick();
+    tastiGiu = {}; viaTouch = {}; viaMouse = {}; ultimoTouchCorsa = false; unisci();
   }, false);
 
   function trovaK(el) {
@@ -93,24 +111,94 @@ var Motore = (function () {
     }
     return null;
   }
-  // stato dei pulsanti ricalcolato da TUTTI i tocchi attivi: multi-dito e scivolamento tra pulsanti
+
+  /* ----- levetta flottante (stile Brawl Stars) -----
+     Compare dove appoggi il dito, nella meta' scelta dello schermo. Se il dito si allontana oltre il raggio,
+     la levetta lo segue: la direzione resta valida finche' non alzi il dito o non cambi direzione. */
+  function controlliTouchVisibili() { return haTouch && stato === 'gioco' && modoMov === 'levetta'; }   // vale per la levetta
+  function inZonaStick(x) {
+    var W = window.innerWidth || document.documentElement.clientWidth || 480;
+    return LATO_LEVETTA === 'sx' ? x < W * 0.5 : x >= W * 0.5;
+  }
+  function fermaStick() {
+    stick.id = null; stick.attivo = false; stick.px = 0; stick.py = 0;
+    stick.sx = stick.dx = stick.giu = stick.su = false;
+    disegnaStick();
+  }
+  function disegnaStick() {
+    var el = document.getElementById('stick'), kn = document.getElementById('knob');
+    if (!el || !kn) return;
+    if (!controlliTouchVisibili()) { el.style.display = 'none'; return; }
+    var R = raggioStick, kr = R * 0.42, cx = stick.attivo ? stick.ax : idleX, cy = stick.attivo ? stick.ay : idleY;
+    el.style.display = 'block';
+    el.style.opacity = stick.attivo ? '0.92' : '0.42';
+    el.style.width = Math.round(2 * R) + 'px';
+    el.style.height = Math.round(2 * R) + 'px';
+    el.style.left = Math.round(cx - R) + 'px';
+    el.style.top = Math.round(cy - R) + 'px';
+    kn.style.width = Math.round(2 * kr) + 'px';
+    kn.style.height = Math.round(2 * kr) + 'px';
+    kn.style.left = Math.round(R - kr + stick.px * 0.6) + 'px';
+    kn.style.top = Math.round(R - kr + stick.py * 0.6) + 'px';
+  }
+  function aggiornaStick(e) {
+    var i, ts = e.touches || [], cs, ct, k, trovato = null, dx, dy, d, R = raggioStick, dz = R * 0.28, vz = R * 0.45, adx, ady;
+    if (stick.id !== null) {
+      for (i = 0; i < ts.length; i++) { if (ts[i].identifier === stick.id) trovato = ts[i]; }
+      if (!trovato) { fermaStick(); return; }
+    }
+    if (stick.id === null && e.type === 'touchstart' && controlliTouchVisibili()) {
+      cs = e.changedTouches || [];
+      for (i = 0; i < cs.length; i++) {
+        ct = cs[i];
+        k = trovaK(document.elementFromPoint(ct.clientX, ct.clientY));
+        if (!k && inZonaStick(ct.clientX)) {
+          stick.id = ct.identifier; stick.attivo = true; stick.ax = ct.clientX; stick.ay = ct.clientY; trovato = ct;
+          break;
+        }
+      }
+    }
+    if (stick.id !== null && trovato) {
+      dx = trovato.clientX - stick.ax; dy = trovato.clientY - stick.ay;
+      d = Math.sqrt(dx * dx + dy * dy);
+      if (d > R) {                                   // la levetta "insegue" il dito
+        stick.ax += dx * (d - R) / d; stick.ay += dy * (d - R) / d;
+        dx = trovato.clientX - stick.ax; dy = trovato.clientY - stick.ay;
+      }
+      stick.px = dx; stick.py = dy;
+      adx = Math.abs(dx); ady = Math.abs(dy);
+      stick.sx = dx < -dz && adx > ady * 0.5;
+      stick.dx = dx > dz && adx > ady * 0.5;
+      stick.giu = dy > vz && ady > adx * 0.6;
+      stick.su = dy < -vz && ady > adx * 0.6;
+    }
+    disegnaStick();
+  }
+
+  // stato dei pulsanti ricalcolato da TUTTI i tocchi attivi (escluso quello della levetta)
   function aggiornaTouch(e) {
     if (e.preventDefault) e.preventDefault();
     sbloccaAudio();
+    aggiornaStick(e);
     var att = {}, i, k, ts = e.touches || [];
     for (i = 0; i < ts.length; i++) {
+      if (stick.id !== null && ts[i].identifier === stick.id) continue;
       k = trovaK(document.elementFromPoint(ts[i].clientX, ts[i].clientY));
       if (k) att[k] = true;
     }
     viaTouch = att;
+    if (att.corsa && !ultimoTouchCorsa) corsaToggle = !corsaToggle;      // nuovo tocco sul pulsante corsa: accende/spegne
+    ultimoTouchCorsa = !!att.corsa;
     unisci();
   }
   function fineTouch(e) {
     aggiornaTouch(e);
     // lo schermo intero deve partire da un "touchend" (gesto valido per i browser)
-    var ct = e.changedTouches || [], i;
+    var ct = e.changedTouches || [], i, k;
     for (i = 0; i < ct.length; i++) {
-      if (trovaK(document.elementFromPoint(ct[i].clientX, ct[i].clientY)) === 'schermo') { schermoIntero(); break; }
+      k = trovaK(document.elementFromPoint(ct[i].clientX, ct[i].clientY));
+      if (k === 'schermo') { schermoIntero(); break; }
+      if (k === 'modo') { cambiaModo(); break; }
     }
   }
   function legaBarra() {
@@ -125,8 +213,14 @@ var Motore = (function () {
         var k = b.getAttribute('data-k');
         if (k === 'schermo') {
           b.addEventListener('click', function () { schermoIntero(); }, false);
+        } else if (k === 'modo') {
+          b.addEventListener('click', function () { cambiaModo(); }, false);
         } else {
-          b.addEventListener('mousedown', function (e) { e.preventDefault(); sbloccaAudio(); viaMouse[k] = true; unisci(); }, false);
+          b.addEventListener('mousedown', function (e) {
+            e.preventDefault(); sbloccaAudio();
+            if (k === 'corsa') corsaToggle = !corsaToggle; else viaMouse[k] = true;
+            unisci();
+          }, false);
         }
       })(bt[i]);
     }
@@ -155,7 +249,9 @@ var Motore = (function () {
       pads = navigator.getGamepads ? navigator.getGamepads() : (navigator.webkitGetGamepads ? navigator.webkitGetGamepads() : []);
     } catch (e) { pads = []; }
     var pad = null, i;
-    for (i = 0; pads && i < pads.length; i++) { if (pads[i]) { pad = pads[i]; break; } }
+    for (i = 0; pads && i < pads.length; i++) {
+      if (pads[i] && pads[i].connected !== false && (pads[i].mapping === 'standard' || (pads[i].buttons && pads[i].buttons.length >= 16))) { pad = pads[i]; break; }
+    }
     if (!pad) return null;
     var ax = (pad.axes && pad.axes[0]) || 0;
     var ay = (pad.axes && pad.axes[1]) || 0;
@@ -163,42 +259,56 @@ var Motore = (function () {
     function pr(n) { return !!(b[n] && (b[n].pressed || b[n] === 1)); }
     return {
       sx: pr(14) || ax < -0.4, dx: pr(15) || ax > 0.4, giu: pr(13) || ay > 0.4,
-      salto: pr(0), corsa: pr(2) || pr(1), pausa: pr(9)
+      salto: pr(0), corsa: pr(2) || pr(1), fuoco: pr(3), pausa: pr(9)
     };
   }
 
-  var prec = { salto: false, corsa: false, sx: false, dx: false, pausa: false };
+  var prec = { salto: false, corsa: false, fuoco: false, sx: false, dx: false, pausa: false };
   function leggi() {
     var pad = leggiGamepad();
     var sx = input.sx || (pad && pad.sx);
     var dx = input.dx || (pad && pad.dx);
     var giu = input.giu || (pad && pad.giu);
-    var corsa = input.corsa || (pad && pad.corsa);
+    var su = input.su;
+    var fuoco = input.fuoco || (pad && pad.fuoco);
+    if (pad && pad.corsa && !padCorsaPrec) { corsaToggle = !corsaToggle; unisci(); }   // pad: corsa a interruttore
+    padCorsaPrec = !!(pad && pad.corsa);
+    var corsa = input.corsa || corsaToggle;
     var salto = input.salto || (pad && pad.salto);
     var pausa = input.pausa || (pad && pad.pausa);
     var tap = input.tap;
     input.tap = false;
     var c = {
-      sx: !!sx, dx: !!dx, giu: !!giu, corsa: !!corsa,
+      sx: !!sx, dx: !!dx, giu: !!giu, su: !!su, corsa: !!corsa,
       saltoAppenaPremuto: !!(salto && !prec.salto),
       corsaEdge: !!(corsa && !prec.corsa),
-      azione: !!((salto && !prec.salto) || (corsa && !prec.corsa) || tap),
+      fuoco: !!fuoco, fuocoEdge: !!(fuoco && !prec.fuoco),
+      azione: !!((salto && !prec.salto) || (fuoco && !prec.fuoco) || tap),     // conferma nei menu: salto, azione o tocco
       sxEdge: !!(sx && !prec.sx), dxEdge: !!(dx && !prec.dx),
       tap: tap, tapX: input.tapX, pausaEdge: !!(pausa && !prec.pausa)
     };
-    prec.pausa = !!pausa; prec.salto = !!salto; prec.corsa = !!corsa; prec.sx = !!sx; prec.dx = !!dx;
+    prec.pausa = !!pausa; prec.salto = !!salto; prec.corsa = !!corsa; prec.fuoco = !!fuoco; prec.sx = !!sx; prec.dx = !!dx;
     return c;
   }
 
   /* ---------------- AUDIO ---------------- */
   var audioCtx = null;
-  var audioSbloccato = false;
+  var audioSbloccato = false, gesto = false;
+  function riprendiAudio() {
+    try {
+      if (audioCtx && audioCtx.state !== 'running' && audioCtx.resume) {
+        var pr = audioCtx.resume();
+        if (pr && pr['catch']) pr['catch'](function () {});
+      }
+    } catch (e) {}
+  }
+  function gestoAudio() { gesto = true; sbloccaAudio(); }
   function sbloccaAudio() {
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
       if (!audioCtx) audioCtx = new AC();
-      if (audioCtx.state !== 'running' && audioCtx.resume) audioCtx.resume();
+      riprendiAudio();
       if (!audioSbloccato) {
         var buf = audioCtx.createBuffer(1, 1, 22050);
         var src = audioCtx.createBufferSource();
@@ -208,11 +318,11 @@ var Motore = (function () {
       }
     } catch (e) {}
   }
-  document.addEventListener('keydown', sbloccaAudio, false);
-  document.addEventListener('touchstart', sbloccaAudio, false);
-  document.addEventListener('touchend', sbloccaAudio, false);
-  document.addEventListener('mousedown', sbloccaAudio, false);
-  document.addEventListener('click', sbloccaAudio, false);
+  document.addEventListener('keydown', gestoAudio, false);
+  document.addEventListener('touchstart', gestoAudio, false);
+  document.addEventListener('touchend', gestoAudio, false);
+  document.addEventListener('mousedown', gestoAudio, false);
+  document.addEventListener('click', gestoAudio, false);
 
   function suono(freq, durata, tipo, freqFine, volume) {
     try {
@@ -312,6 +422,7 @@ var Motore = (function () {
   }
   function musicaTick() {
     try {
+      if (audioCtx && audioCtx.state !== 'running') riprendiAudio();
       if (!audioCtx || !musicaVoluta || inPausa || stato !== 'gioco' || audioCtx.state !== 'running') { mNext = 0; return; }
       var tr = TRACCE[mTraccia] || TRACCE[0];
       var dur = 30 / tr.bpm, now = audioCtx.currentTime, m, r;
@@ -537,6 +648,48 @@ var Motore = (function () {
     disegnaUgo(c, ugo.x, ugo.y, ugo.dir, ugo.passo, ugo.abbassato, ugo.invincibile > 0, 1);
   }
 
+  /* ---------------- TRAGUARDO ---------------- */
+  function disegnaBandieraScacchi(c, x, yBase, altezza, t) {
+    var i, j, off, cell = 6;
+    c.fillStyle = '#d8d8d8'; c.fillRect(Math.round(x), Math.round(yBase - altezza), 2, Math.round(altezza));
+    c.fillStyle = '#141a16'; c.fillRect(Math.round(x) - 1, Math.round(yBase - altezza) - 2, 4, 3);
+    for (i = 0; i < 6; i++) {
+      off = Math.sin(t * 0.15 + i * 0.7) * 2;
+      for (j = 0; j < 4; j++) {
+        c.fillStyle = ((i + j) % 2 === 0) ? '#141a16' : '#ffffff';
+        c.fillRect(Math.round(x + 2 + i * cell), Math.round(yBase - altezza + j * cell + off), cell, cell);
+      }
+    }
+  }
+  // quadri che scorrono: linea a scacchi sul terreno + palo con bandiera. 'x' e' il punto in cui il quadro finisce.
+  function disegnaTraguardoTerra(c, x, yTerra, t, tagliato) {
+    var i, j;
+    for (i = 0; i < 4; i++) {
+      for (j = 0; j < 2; j++) {
+        c.fillStyle = ((i + j) % 2 === 0) ? '#141a16' : '#ffffff';
+        c.fillRect(Math.round(x - 12 + i * 6), Math.round(yTerra - 1 + j * 3), 6, 3);
+      }
+    }
+    disegnaBandieraScacchi(c, x + 16, yTerra, 76, t);
+    disegnaBandieraScacchi(c, x - 18, yTerra, 76, t + 3);
+    c.save();
+    c.globalAlpha = tagliato ? 0.15 : 0.5;
+    c.strokeStyle = '#ffffff'; c.lineWidth = 2;
+    if (c.setLineDash) c.setLineDash([5, 4]);
+    c.beginPath(); c.moveTo(Math.round(x - 16), Math.round(yTerra - 62)); c.lineTo(Math.round(x + 18), Math.round(yTerra - 62)); c.stroke();
+    if (c.setLineDash) c.setLineDash([]);
+    c.restore();
+  }
+  // quadri fermi: il traguardo compare e fluttua nel cielo, Ugo deve toccarlo
+  function disegnaTraguardoVolante(c, x, y, t) {
+    var pulse = Math.sin(t * 0.12) * 3;
+    c.save();
+    c.fillStyle = 'rgba(245, 215, 66, 0.28)';
+    c.beginPath(); c.arc(Math.round(x), Math.round(y), 26 + pulse, 0, Math.PI * 2); c.fill();
+    c.restore();
+    disegnaBandieraScacchi(c, x - 7, y + 22, 46, t);
+  }
+
   /* ---------------- DISEGNO ---------------- */
   function disegnaUgo(c, x, y, dir, passo, abbassato, invincibile, alpha) {
     if (alpha === undefined) alpha = 1;
@@ -699,10 +852,35 @@ var Motore = (function () {
   var stato = 'titolo', tTitolo = 0, tFine = 0, scelta = 0;
   var datiIngresso = {}, datiFinali = {};
 
+  // Ogni quadro propone il controllo migliore (controlli.movimento: 'levetta' | 'tasti'); il giocatore puo' cambiarlo
+  // (a meno che il quadro scriva controlli.sceltaMovimento = false) e la scelta si ricorda, quadro per quadro.
+  function chiaveModo(qq) { return 'ugo-mov-' + ((qq && qq.titolo) || ''); }
+  function sceltaPossibile(qq) { return !((qq && qq.controlli) && qq.controlli.sceltaMovimento === false); }
+  function caricaModo(qq) {
+    var m = (qq && qq.controlli && qq.controlli.movimento === 'tasti') ? 'tasti' : 'levetta', v = null;
+    if (sceltaPossibile(qq)) {
+      try { v = window.localStorage.getItem(chiaveModo(qq)); } catch (e) {}
+      if (v === 'tasti' || v === 'levetta') m = v;
+    }
+    return m;
+  }
+  function cambiaModo() {
+    if (!q || !sceltaPossibile(q)) return;
+    modoMov = (modoMov === 'levetta') ? 'tasti' : 'levetta';
+    try { window.localStorage.setItem(chiaveModo(q), modoMov); } catch (e) {}
+    fermaStick();
+    viaTouch = {}; ultimoTouchCorsa = false;
+    unisci();
+    ridimensiona();
+    avviso(modoMov === 'tasti' ? 'Controllo: TASTI DIREZIONALI' : 'Controllo: LEVETTA', 1800);
+  }
+
   function iniziaQuadro(dati) {
     datiIngresso = dati || {};
     q = quadri[indice];
     q.inizializza(canvas, datiIngresso);
+    modoMov = caricaModo(q);
+    fermaStick();
     stato = 'titolo';
     tTitolo = 0;
     suonoNuovoQuadro();
@@ -728,10 +906,22 @@ var Motore = (function () {
     quadroFinito: quadroFinito, ricominciaQuadro: ricominciaQuadro, musica: setMusica, canvas: canvas
   };
 
+  var ultimoFrame = Date.now(), ultimoPasso = Date.now(), cicloId = 0, ripartenze = 0, tmGuardiano = null;
+
   function passo() {
+    ultimoPasso = Date.now();
     var c = leggi();
     if (c.pausaEdge && stato === 'gioco') { inPausa = !inPausa; suono(inPausa ? 330 : 520, 0.1, 'square', null, 0.08); }
     if (inPausa) { if (c.tap) inPausa = false; return; }
+    if (stato === 'avvio') {
+      if (gesto || c.azione || c.pausaEdge) {      // primo gesto: tasto, tocco o clic -> l'audio si sblocca
+        gesto = false;
+        sbloccaAudio();
+        stato = 'titolo'; tTitolo = 0;
+        suonoNuovoQuadro();
+      }
+      return;
+    }
     if (stato === 'titolo') {
       tTitolo++;
       if (tTitolo >= TITOLO_DUR || (tTitolo > 80 && c.azione)) {
@@ -779,28 +969,42 @@ var Motore = (function () {
     ctx.restore();
   }
 
+  var ORDINALI = ['PRIMO', 'SECONDO', 'TERZO', 'QUARTO', 'QUINTO', 'SESTO', 'SETTIMO', 'OTTAVO', 'NONO', 'DECIMO',
+                  'UNDICESIMO', 'DODICESIMO', 'TREDICESIMO', 'QUATTORDICESIMO', 'QUINDICESIMO', 'SEDICESIMO',
+                  'DICIASSETTESIMO', 'DICIOTTESIMO', 'DICIANNOVESIMO', 'VENTESIMO'];
+  // si aggiorna da solo: dopo l'ultimo quadro caricato annuncia quello successivo
+  function testoProssimoQuadro() {
+    var n = quadri.length;
+    var nome = n < ORDINALI.length ? ORDINALI[n] : ((n + 1) + '\u00b0');
+    return nome + ' QUADRO IN ARRIVO NEI PROSSIMI GIORNI!!!';
+  }
+
   function disegnaFine() {
     var w = canvas.width, h = canvas.height;
     ctx.save();
-    ctx.fillStyle = 'rgba(15, 23, 16, 0.86)'; ctx.fillRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(15, 23, 16, 0.88)'; ctx.fillRect(0, 0, w, h);
     ctx.textAlign = 'center';
     ctx.font = 'bold 30px monospace';
-    testo(ctx, 'FINE', w / 2, 70, '#f5d742', '#1b2b1d');
+    testo(ctx, 'FINE', w / 2, 56, '#f5d742', '#1b2b1d');
     ctx.font = 'bold 12px monospace';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('HAI COMPLETATO TUTTI I QUADRI!', w / 2, 94);
+    ctx.fillText('HAI COMPLETATO TUTTI I QUADRI!', w / 2, 80);
     ctx.fillStyle = '#7bed9f';
-    ctx.fillText('PUNTI ' + (datiFinali.punteggio || 0) + '   VITE ' + (datiFinali.vite || 0), w / 2, 114);
+    ctx.fillText('PUNTI ' + (datiFinali.punteggio || 0) + '   VITE ' + (datiFinali.vite || 0), w / 2, 98);
+    ctx.font = 'bold 11px monospace';
+    ctx.fillStyle = lampeggia() ? '#f5d742' : '#ffffff';
+    ctx.fillText(testoProssimoQuadro(), w / 2, 126);
+    ctx.font = 'bold 12px monospace';
     ctx.fillStyle = '#ffffff';
-    ctx.fillText('RICOMINCIARE?', w / 2, 150);
+    ctx.fillText('RICOMINCIARE?', w / 2, 160);
     var nomi = ['SI', 'NO'], i, bx;
     ctx.font = 'bold 13px monospace';
     for (i = 0; i < 2; i++) {
       bx = w / 4 + i * (w / 2);
       ctx.fillStyle = (i === scelta) ? '#f5d742' : '#2c3e2e';
-      ctx.fillRect(bx - 78, 164, 156, 32);
+      ctx.fillRect(bx - 78, 172, 156, 32);
       ctx.fillStyle = (i === scelta) ? '#1b2b1d' : '#9fb5a1';
-      ctx.fillText(nomi[i], bx, 185);
+      ctx.fillText(nomi[i], bx, 193);
     }
     ctx.restore();
   }
@@ -833,7 +1037,29 @@ var Motore = (function () {
     ctx.restore();
   }
 
+  function disegnaAvvio() {
+    var w = canvas.width, h = canvas.height;
+    ctx.fillStyle = '#0f1710'; ctx.fillRect(0, 0, w, h);
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 44px monospace';
+    testo(ctx, 'UGO', w / 2, h / 2 - 20, '#f5d742', '#1b2b1d');
+    if (lampeggia()) {
+      ctx.font = 'bold 13px monospace';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('PREMI UN TASTO O TOCCA LO SCHERMO', w / 2, h / 2 + 22);
+    }
+    ctx.font = 'bold 10px monospace';
+    ctx.fillStyle = '#9fb5a1';
+    ctx.fillText('(serve per attivare la musica)', w / 2, h / 2 + 42);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#4a5a4c';
+    ctx.fillText(VERSIONE, w - 6, h - 6);
+    ctx.restore();
+  }
+
   function disegna() {
+    if (stato === 'avvio') { disegnaAvvio(); return; }
     if (stato === 'titolo') disegnaTitolo();
     else if (stato === 'grazie') disegnaGrazie();
     else {
@@ -846,6 +1072,8 @@ var Motore = (function () {
   /* ---------------- LAYOUT, SCHERMO INTERO, AVVISI ---------------- */
   var haTouch = false, timerAvviso = null, avvisoRotazione = false;
   var SVG_ENTRA = '<svg viewBox="0 0 24 24"><path d="M3 9V3h6M15 3h6v6M21 15v6h-6M9 21H3v-6" fill="none" stroke="#fff" stroke-width="2.6"/></svg>';
+  var SVG_TASTI = '<svg viewBox="0 0 24 24"><path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6z" fill="none" stroke="#fff" stroke-width="2"/></svg>';
+  var SVG_LEVETTA = '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="#fff" stroke-width="2"/><circle cx="12" cy="12" r="3.5" fill="#fff"/></svg>';
   var SVG_ESCI = '<svg viewBox="0 0 24 24"><path d="M9 3v6H3M21 9h-6V3M15 21v-6h6M3 15h6v6" fill="none" stroke="#fff" stroke-width="2.6"/></svg>';
   var giaFull = !!(window.navigator && window.navigator.standalone) ||
                 !!(window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
@@ -897,6 +1125,7 @@ var Motore = (function () {
   function impostaTouch(v) {
     if (haTouch === v) return;
     haTouch = v;
+    if (!v) fermaStick();
     ridimensiona();
   }
 
@@ -913,9 +1142,10 @@ var Motore = (function () {
   }
   function nascondi(b) { if (b) b.style.display = 'none'; }
 
-  // Smartphone in orizzontale: gioco a tutta altezza e controlli grandi SOVRAPPOSTI al gioco.
+  // Smartphone in orizzontale: gioco a tutta altezza, levetta e pulsanti grandi SOVRAPPOSTI al gioco.
   // Smartphone in verticale: gioco in alto, controlli grandi nello spazio sotto.
-  // Computer: gioco grande al centro, solo pausa e schermo intero sotto.
+  // Computer: gioco grande al centro; i controlli virtuali compaiono solo se si tocca lo schermo.
+  // I controlli di gioco si vedono solo mentre si gioca (non nei titoli e nei menu).
   function ridimensiona() {
     var W = window.innerWidth || document.documentElement.clientWidth || 480;
     var H = window.innerHeight || document.documentElement.clientHeight || 360;
@@ -923,53 +1153,115 @@ var Motore = (function () {
     document.body.style.height = H + 'px';
     var bt = document.querySelectorAll('.t-btn'), mp = {}, i;
     for (i = 0; i < bt.length; i++) mp[bt[i].getAttribute('data-k')] = bt[i];
-    var R = 16 / 9, w, h, cx, cy, s, g, m, p, A, y0, big;
-    var movimento = ['sx', 'dx', 'giu', 'corsa', 'salto'];
+    var R = 16 / 9, w, h, cx, cy, s, g, m, p, A, y0, big, vis = (stato === 'gioco');
+    var uso = (q && q.controlli) || {};      // ogni quadro puo' dichiarare quali pulsanti servono: { corsa, salto, fuoco }
+    function lato(d, ww) { return LATO_LEVETTA === 'sx' ? W - d - ww : d; }      // pulsanti sul lato opposto alla levetta
+    function latoStick(d) { return LATO_LEVETTA === 'sx' ? d : W - d; }
+
+    var offreScelta = !(uso.sceltaMovimento === false);
+    var tasti = uso.tasti || ['sx', 'giu', 'dx'];
+    function latoS(d, ww) { return LATO_LEVETTA === 'sx' ? d : W - d - ww; }        // lato della levetta / dei tasti direzionali
+    function nascondiDirezioni() { nascondi(mp.sx); nascondi(mp.dx); nascondi(mp.giu); nascondi(mp.su); }
+    // tasti direzionali in fila (sx [giu] dx), grandi, sul lato della levetta; "su" sopra il centro se il quadro lo usa
+    function direzioni(sz, gp, mm, yBase) {
+      var fila = ['sx'], tw, x0, j;
+      if (tasti.indexOf('giu') >= 0) fila.push('giu');
+      fila.push('dx');
+      tw = fila.length * sz + (fila.length - 1) * gp;
+      x0 = latoS(mm, tw);
+      for (j = 0; j < fila.length; j++) pos(mp[fila[j]], x0 + j * (sz + gp), yBase - sz, sz, sz);
+      if (tasti.indexOf('giu') < 0) nascondi(mp.giu);
+      if (tasti.indexOf('su') >= 0) pos(mp.su, x0 + (tw - sz) / 2, yBase - 2 * sz - gp, sz, sz); else nascondi(mp.su);
+    }
+    // pulsanti piccoli al centro: pausa, cambio controllo (se il quadro lo permette), schermo intero
+    function piccoli(yTop, pp, gp) {
+      var lista = [], k, tw, x0;
+      if (vis) lista.push('pausa'); else nascondi(mp.pausa);
+      if (vis && haTouch && offreScelta) lista.push('modo'); else nascondi(mp.modo);
+      if (!giaFull) lista.push('schermo'); else nascondi(mp.schermo);
+      tw = lista.length * pp + (lista.length - 1) * gp;
+      x0 = W / 2 - tw / 2;
+      for (k = 0; k < lista.length; k++) pos(mp[lista[k]], x0 + k * (pp + gp), yTop, pp, pp);
+    }
+    if (mp.modo) mp.modo.innerHTML = (modoMov === 'levetta') ? SVG_TASTI : SVG_LEVETTA;   // mostra a cosa si passa
 
     if (!haTouch) {
-      for (i = 0; i < movimento.length; i++) nascondi(mp[movimento[i]]);
+      nascondi(mp.corsa); nascondi(mp.salto); nascondi(mp.fuoco); nascondiDirezioni();
       w = Math.min(W - 16, (H - 80) * R);
       if (w < 160) w = Math.min(W, 160);
       h = w / R; cx = (W - w) / 2; cy = Math.max(4, (H - 70 - h) / 2);
-      p = 48;
-      pos(mp.pausa, W / 2 - p - 6, cy + h + 10, p, p);
-      pos(mp.schermo, W / 2 + 6, cy + h + 10, p, p);
+      piccoli(cy + h + 10, 48, 12);
     } else if (W >= H) {
       w = Math.min(W, H * R); h = w / R; cx = (W - w) / 2; cy = (H - h) / 2;
       s = Math.max(54, Math.min(H * 0.28, W * 0.1)); g = s * 0.12; m = s * 0.18; big = s * 1.15;
-      pos(mp.sx, m, H - m - s, s, s);
-      pos(mp.dx, m + s + g, H - m - s, s, s);
-      pos(mp.giu, m + (s + g) / 2, H - m - 2 * s - g, s, s);
-      pos(mp.salto, W - m - big, H - m - big, big, big);
-      pos(mp.corsa, W - m - big - g - s, H - m - s, s, s);
+      raggioStick = Math.max(44, Math.min(78, Math.min(W, H) * 0.15));
+      idleX = latoStick(Math.max(raggioStick + m, W * 0.15)); idleY = H - m - raggioStick - 6;
       p = Math.max(40, s * 0.55);
-      pos(mp.pausa, W / 2 - p - g, H - m - p, p, p);
-      pos(mp.schermo, W / 2 + g, H - m - p, p, p);
+      if (vis) {
+        // pollice destro: salto in basso a destra, azione alla sua sinistra, corsa (interruttore) sopra il salto
+        if (uso.salto !== false) pos(mp.salto, lato(m, big), H - m - big, big, big); else nascondi(mp.salto);
+        if (uso.fuoco) pos(mp.fuoco, lato(m + big + g, s), H - m - s, s, s); else nascondi(mp.fuoco);
+        if (uso.corsa !== false) pos(mp.corsa, lato(m + (big - s * 0.9) / 2, s * 0.9), H - m - big - g - s * 0.9, s * 0.9, s * 0.9); else nascondi(mp.corsa);
+        if (modoMov === 'tasti') direzioni(big, g, m, H - m); else nascondiDirezioni();
+      } else { nascondi(mp.salto); nascondi(mp.corsa); nascondi(mp.fuoco); nascondiDirezioni(); }
+      piccoli(H - m - p, p, g);
     } else {
       w = W; h = w / R; cx = 0; cy = 0; A = H - h;
       s = Math.min(W * 0.2, A * 0.28); g = s * 0.1; m = W * 0.03; y0 = H - m - s;
-      pos(mp.sx, m, y0, s, s);
-      pos(mp.dx, m + s + g, y0, s, s);
-      pos(mp.giu, m + (s + g) / 2, y0 - s - g, s, s);
-      pos(mp.salto, W - m - s, y0, s, s);
-      pos(mp.corsa, W - m - 2 * s - g, y0, s, s);
+      raggioStick = Math.max(44, Math.min(78, W * 0.17));
+      idleX = latoStick(m + raggioStick); idleY = H - m - raggioStick - 6;
       p = Math.min(56, A * 0.1);
-      pos(mp.pausa, W / 2 - p - 8, h + 14, p, p);
-      pos(mp.schermo, W / 2 + 8, h + 14, p, p);
+      if (vis) {
+        if (uso.salto !== false) pos(mp.salto, lato(m, s), y0, s, s); else nascondi(mp.salto);
+        if (uso.fuoco) pos(mp.fuoco, lato(m + s + g, s), y0, s, s); else nascondi(mp.fuoco);
+        if (uso.corsa !== false) pos(mp.corsa, lato(m + s * 0.05, s * 0.9), y0 - g - s * 0.9, s * 0.9, s * 0.9); else nascondi(mp.corsa);
+        if (modoMov === 'tasti') direzioni(s * 1.05, g, m, H - m); else nascondiDirezioni();
+      } else { nascondi(mp.salto); nascondi(mp.corsa); nascondi(mp.fuoco); nascondiDirezioni(); }
+      piccoli(h + 14, p, 8);
       if (!avvisoRotazione) { avvisoRotazione = true; avviso('Ruota il telefono in orizzontale per un gioco pi&ugrave; grande', 4500); }
     }
-    if (giaFull) nascondi(mp.schermo);
-    else if (mp.schermo && mp.schermo.innerHTML === '') mp.schermo.innerHTML = elFull() ? SVG_ESCI : SVG_ENTRA;
+    if (!giaFull && mp.schermo && mp.schermo.innerHTML === '') mp.schermo.innerHTML = elFull() ? SVG_ESCI : SVG_ENTRA;
 
     canvas.style.left = Math.round(cx) + 'px';
     canvas.style.top = Math.round(cy) + 'px';
     canvas.style.width = Math.round(w) + 'px';
     canvas.style.height = Math.round(h) + 'px';
+    disegnaStick();
   }
   window.addEventListener('resize', ridimensiona, false);
   window.addEventListener('orientationchange', function () { setTimeout(ridimensiona, 150); setTimeout(ridimensiona, 500); }, false);
   window.addEventListener('load', ridimensiona, false);
-  if (('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (navigator.msMaxTouchPoints > 0)) haTouch = true;
+  // controlli virtuali: solo dispositivi touch "veri" (dito come puntatore principale); altrimenti appaiono al primo tocco
+  var puntatoreGrezzo = !!(window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+  var puoHover = !!(window.matchMedia && window.matchMedia('(hover: hover)').matches);
+  var capaceTouch = ('ontouchstart' in window) || (navigator.maxTouchPoints > 0) || (navigator.msMaxTouchPoints > 0);
+  haTouch = puntatoreGrezzo || (capaceTouch && !puoHover);
+
+  /* ---------------- ERRORI ---------------- */
+  var ultimoErrore = null, erroriDiSeguito = 0;
+  function segnalaErrore(e) {
+    erroriDiSeguito++;
+    ultimoErrore = { s: String((e && e.message) || e).substring(0, 90), t: 900 };
+    try { if (window.console && console.error) console.error(e); } catch (x) {}
+    if (erroriDiSeguito === 30 && q && stato === 'gioco') {     // errore ripetuto: riparte il quadro invece di restare bloccato
+      erroriDiSeguito = 0;
+      try { ricominciaQuadro(); } catch (y) {}
+    }
+  }
+  function disegnaErrore() {
+    if (!ultimoErrore || ultimoErrore.t <= 0) return;
+    ultimoErrore.t--;
+    ctx.save();
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.78)';
+    ctx.fillRect(0, canvas.height - 24, canvas.width, 24);
+    ctx.textAlign = 'center';
+    ctx.font = 'bold 8px monospace';
+    ctx.fillStyle = '#ff4757';
+    ctx.fillText(ultimoErrore.s, canvas.width / 2, canvas.height - 14);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('mandami questa scritta (screenshot)', canvas.width / 2, canvas.height - 5);
+    ctx.restore();
+  }
 
   /* ---------------- AVVIO ---------------- */
   function avvia(lista) {
@@ -977,21 +1269,55 @@ var Motore = (function () {
     indice = 0;
     ridimensiona();
     iniziaQuadro({});
+    stato = 'avvio';                 // prima schermata: attende il primo gesto per sbloccare l'audio
 
-    var ultimo = Date.now(), acc = 0;
+    avviaCiclo();
+    if (!tmGuardiano) tmGuardiano = setInterval(guardiano, 1000);
+  }
+
+  // Il ciclo di gioco e' "riavviabile": il guardiano (un timer indipendente, come quello della musica)
+  // se vede che il gioco non avanza lo rimette in moto e scrive a schermo cosa e' successo.
+  function avviaCiclo() {
+    var id = ++cicloId, ultimo = Date.now(), acc = 0, statoVisto = stato;
     function ciclo() {
+      if (id !== cicloId) return;                    // un ciclo piu' nuovo ha preso il posto di questo
+      if (stato !== statoVisto) { statoVisto = stato; ridimensiona(); }
       var ora = Date.now(), dt = ora - ultimo, n = 0;
       ultimo = ora;
       if (dt > 250) dt = STEP;
       if (dt > 15.5 && dt < 18) dt = STEP; // stabilizza schermi a 60Hz
       acc += dt;
-      while (acc >= STEP - 0.5 && n < 5) { passo(); acc -= STEP; n++; }
+      try {
+        while (acc >= STEP - 0.5 && n < 5) { passo(); acc -= STEP; n++; }
+        erroriDiSeguito = 0;
+      } catch (e) { segnalaErrore(e); acc = 0; }
       if (acc < 0) acc = 0;
       if (n >= 5) acc = 0;
-      disegna();
+      try { disegna(); } catch (e2) { segnalaErrore(e2); }
+      ultimoFrame = Date.now();
+      disegnaErrore();
       raf(ciclo);
     }
     raf(ciclo);
+  }
+
+  function guardiano() {
+    var ora = Date.now(), d = '';
+    if (document.hidden) { ultimoFrame = ora; ultimoPasso = ora; return; }
+    if (ora - ultimoFrame > 2000) {
+      ripartenze++;
+      d = 'CICLO FERMO #' + ripartenze + ' ' + stato + (inPausa ? ' pausa' : '');
+    } else if (stato === 'gioco' && !inPausa && ora - ultimoPasso > 2000) {
+      ripartenze++;
+      d = 'LOGICA FERMA #' + ripartenze + ' ' + stato;
+    }
+    if (d) {
+      try { d += ' ' + (q && q.debug ? q.debug() : ''); } catch (e) {}
+      ultimoErrore = { s: d.substring(0, 90), t: 900 };
+      ultimoFrame = ora; ultimoPasso = ora;
+      try { disegnaErrore(); } catch (e2) {}
+      avviaCiclo();
+    }
   }
 
   return {
@@ -1000,6 +1326,7 @@ var Motore = (function () {
     muoviUgo: muoviUgo, festa: festa, creaTerreno: creaTerreno, nuovoPoligono: nuovoPoligono,
     disegnaTerreno: disegnaTerreno, disegnaPoligono: disegnaPoligono, disegnaParticelle: disegnaParticelle,
     disegnaUgoStato: disegnaUgoStato, disegnaScenario: disegnaScenario, disegnaVite: disegnaVite,
-    disegnaPunteggio: disegnaPunteggio, disegnaGameOver: disegnaGameOver, disegnaVittoria: disegnaVittoria
+    disegnaPunteggio: disegnaPunteggio, disegnaGameOver: disegnaGameOver, disegnaVittoria: disegnaVittoria,
+    disegnaTraguardoTerra: disegnaTraguardoTerra, disegnaTraguardoVolante: disegnaTraguardoVolante
   };
 })();

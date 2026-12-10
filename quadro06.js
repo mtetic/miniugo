@@ -44,10 +44,6 @@ var Quadro06 = (function () {
     return 232;
   }
 
-  function rnd(a, b) {
-    return Math.floor(Math.random() * (b - a + 1)) + a;
-  }
-
   function prodottoTesto(b, e) {
     var f = [], i;
     for (i = 0; i < e; i++) f.push(b);
@@ -169,11 +165,11 @@ var Quadro06 = (function () {
     var n = BERSAGLI_SIMBOLI.length;
     var margine = 14;
     var spazio = (w - margine * 2) / n;
-    var i;
+    var i, val, isOp;
     bersagli = [];
     for (i = 0; i < n; i++) {
-      var val = BERSAGLI_SIMBOLI[i];
-      var isOp = i >= 10;
+      val = BERSAGLI_SIMBOLI[i];
+      isOp = i >= 10;
       bersagli.push({
         val: val,
         isOp: isOp,
@@ -192,6 +188,7 @@ var Quadro06 = (function () {
   }
 
   function prossimoEsercizio(sys) {
+    var p = null, i;
     esercizioCorrente++;
     if (esercizioCorrente > TOTALE_ESERCIZI) {
       statoQuadro = 'vinto';
@@ -201,7 +198,6 @@ var Quadro06 = (function () {
       sys.musica(false);
       return;
     }
-    var p = null, i;
     for (i = 0; i < 40; i++) {
       p = generaDomandaPotenza();
       if (!ultimoProblema || chiaveProblema(p) !== chiaveProblema(ultimoProblema)) {
@@ -268,11 +264,12 @@ var Quadro06 = (function () {
   }
 
   function formattaPotenza(p, riempi) {
+    var buco, b, e, v;
     if (!p) return '';
-    var buco = (riempi !== undefined) ? riempi : (rispostaComposta !== '' ? (rispostaComposta + '_') : '?');
-    var b = p.baseStr === '?' ? '[' + buco + ']' : p.baseStr;
-    var e = p.espStr === '?' ? '[' + buco + ']' : p.espStr;
-    var v = p.valStr === '?' ? '[' + buco + ']' : p.valStr;
+    buco = (riempi !== undefined) ? riempi : (rispostaComposta !== '' ? (rispostaComposta + '_') : '?');
+    b = p.baseStr === '?' ? '[' + buco + ']' : p.baseStr;
+    e = p.espStr === '?' ? '[' + buco + ']' : p.espStr;
+    v = p.valStr === '?' ? '[' + buco + ']' : p.valStr;
     return { base: b, esp: e, val: v };
   }
 
@@ -350,7 +347,7 @@ var Quadro06 = (function () {
   }
 
   function aggiorna(c, sys) {
-    var canvas = sys.canvas, i;
+    var canvas = sys.canvas, i, hbX, hbY, velAng, minAng, maxAng, baseX, baseY, velColpo, b, colpito;
 
     if (statoQuadro !== 'gioco') {
       timerEsultanza++;
@@ -382,7 +379,8 @@ var Quadro06 = (function () {
       if (attrezzo.x <= 24) { attrezzo.x = 24; attrezzo.vx = Math.abs(attrezzo.vx); }
       if (attrezzo.x >= canvas.width - 24) { attrezzo.x = canvas.width - 24; attrezzo.vx = -Math.abs(attrezzo.vx); }
 
-      var hbX = ugo.x + 12, hbY = ugo.y + 15;
+      hbX = ugo.x + 12;
+      hbY = ugo.y + 15;
       if (M.dist(hbX, hbY, attrezzo.x, attrezzo.y) < 16 + attrezzo.raggio) {
         attrezzo.preso = true;
         fase = 'sfida';
@@ -405,7 +403,7 @@ var Quadro06 = (function () {
       if (ugo.y >= quotaTerra() - 30) { ugo.y = quotaTerra() - 30; ugo.vy = 0; ugo.saltiUsati = 0; }
     }
 
-    var velAng = 0.022;
+    velAng = 0.022;
     if (c.sx && !c.dx) {
       angoloFreccia -= velAng;
       ugo.dir = -1;
@@ -413,16 +411,16 @@ var Quadro06 = (function () {
       angoloFreccia += velAng;
       ugo.dir = 1;
     }
-    var minAng = -Math.PI + 0.22;
-    var maxAng = -0.22;
+    minAng = -Math.PI + 0.22;
+    maxAng = -0.22;
     if (angoloFreccia < minAng) angoloFreccia = minAng;
     if (angoloFreccia > maxAng) angoloFreccia = maxAng;
 
-    var baseX = ugo.x + 12;
-    var baseY = ugo.y + 8;
+    baseX = ugo.x + 12;
+    baseY = ugo.y + 8;
 
-    if (c.corsaEdge && !proiettile && !esito && statoQuadro === 'gioco') {
-      var velColpo = 7.4;
+    if ((c.fuocoEdge || c.corsaEdge) && !proiettile && !esito && statoQuadro === 'gioco') {
+      velColpo = 7.4;
       proiettile = {
         x: baseX + Math.cos(angoloFreccia) * 20,
         y: baseY + Math.sin(angoloFreccia) * 20,
@@ -439,7 +437,7 @@ var Quadro06 = (function () {
       if (proiettile.x <= 8) { proiettile.x = 8; proiettile.vx = Math.abs(proiettile.vx); }
       if (proiettile.x >= canvas.width - 8) { proiettile.x = canvas.width - 8; proiettile.vx = -Math.abs(proiettile.vx); }
 
-      var b, colpito = null;
+      colpito = null;
       for (i = 0; i < bersagli.length; i++) {
         b = bersagli[i];
         if (Math.abs(proiettile.x - b.x) <= b.w * 0.5 + 3 && Math.abs(proiettile.y - b.y) <= b.h * 0.5 + 3) {
@@ -472,22 +470,23 @@ var Quadro06 = (function () {
   }
 
   function disegnaEspressionePotenza(ctx, pot, cx, cy, col) {
+    var wBase, wEsp, midPart, wMid, totW, xCur;
     ctx.save();
     ctx.textAlign = 'left';
     ctx.textBaseline = 'alphabetic';
 
     ctx.font = 'bold 15px monospace';
-    var wBase = ctx.measureText(pot.base).width;
+    wBase = ctx.measureText(pot.base).width;
 
     ctx.font = 'bold 11px monospace';
-    var wEsp = ctx.measureText(pot.esp).width;
+    wEsp = ctx.measureText(pot.esp).width;
 
     ctx.font = 'bold 15px monospace';
-    var midPart = ' = ' + pot.val;
-    var wMid = ctx.measureText(midPart).width;
+    midPart = ' = ' + pot.val;
+    wMid = ctx.measureText(midPart).width;
 
-    var totW = wBase + wEsp + wMid;
-    var xCur = Math.round(cx - totW * 0.5);
+    totW = wBase + wEsp + wMid;
+    xCur = Math.round(cx - totW * 0.5);
 
     ctx.fillStyle = col;
     ctx.fillText(pot.base, xCur, cy);
@@ -546,7 +545,8 @@ var Quadro06 = (function () {
   }
 
   function disegna(ctx, canvas) {
-    var i, b, sh = shakeUgo > 0 ? Math.round(Math.sin(shakeUgo * 1.6) * 3) : 0;
+    var i, b, sh, pulse, bx, by, colB, gr, boxX, boxY, boxW, boxH, colBox, perc, tbW, tbX, tbY, potDisegno, kk, cxE, colE;
+    sh = shakeUgo > 0 ? Math.round(Math.sin(shakeUgo * 1.6) * 3) : 0;
     ctx.fillStyle = '#9bd1e5';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -554,7 +554,7 @@ var Quadro06 = (function () {
     M.disegnaTerreno(ctx, blocchiTerreno, 0, canvas.width, canvas.height);
 
     if (fase === 'cattura') {
-      var pulse = Math.sin(Date.now() / 110) * 2;
+      pulse = Math.sin(Date.now() / 110) * 2;
       ctx.save();
       ctx.fillStyle = 'rgba(245, 215, 66, 0.32)';
       ctx.beginPath();
@@ -569,11 +569,11 @@ var Quadro06 = (function () {
       ctx.font = 'bold 13px monospace';
       for (i = 0; i < bersagli.length; i++) {
         b = bersagli[i];
-        var bx = Math.round(b.x - b.w * 0.5);
-        var by = Math.round(b.y - b.h * 0.5);
-        var colB = b.esito === 'ok' ? '#7bed9f' : (b.esito === 'no' ? '#ff4757' : '#f5d742');
+        bx = Math.round(b.x - b.w * 0.5);
+        by = Math.round(b.y - b.h * 0.5);
+        colB = b.esito === 'ok' ? '#7bed9f' : (b.esito === 'no' ? '#ff4757' : '#f5d742');
         if (b.colpitoTimer > 0) {
-          var gr = (32 - b.colpitoTimer) * 0.7;
+          gr = (32 - b.colpitoTimer) * 0.7;
           ctx.save();
           ctx.globalAlpha = b.colpitoTimer / 32;
           ctx.strokeStyle = colB;
@@ -591,8 +591,8 @@ var Quadro06 = (function () {
       ctx.restore();
 
       if (problema && statoQuadro === 'gioco') {
-        var boxX = 12, boxY = 92, boxW = 204, boxH = 54;
-        var colBox = esito ? (esito.ok ? '#7bed9f' : '#ff4757') : '#f5d742';
+        boxX = 12; boxY = 92; boxW = 204; boxH = 54;
+        colBox = esito ? (esito.ok ? '#7bed9f' : '#ff4757') : '#f5d742';
         ctx.save();
         ctx.fillStyle = esito ? (esito.ok ? 'rgba(20, 70, 40, 0.92)' : 'rgba(90, 20, 28, 0.92)') : 'rgba(20, 28, 22, 0.86)';
         ctx.fillRect(boxX, boxY, boxW, boxH);
@@ -605,14 +605,14 @@ var Quadro06 = (function () {
         ctx.fillStyle = '#7bed9f';
         ctx.fillText(esercizioCorrente + '/' + TOTALE_ESERCIZI, boxX + 8, boxY + 14);
 
-        var perc = Math.max(0, timerEsercizio / TEMPO_ESERCIZIO);
-        var tbW = 90, tbX = boxX + boxW - tbW - 8, tbY = boxY + 7;
+        perc = Math.max(0, timerEsercizio / TEMPO_ESERCIZIO);
+        tbW = 90; tbX = boxX + boxW - tbW - 8; tbY = boxY + 7;
         ctx.fillStyle = '#2c3e2e';
         ctx.fillRect(tbX, tbY, tbW, 7);
         ctx.fillStyle = perc < 0.25 ? '#ff4757' : '#f5d742';
         ctx.fillRect(tbX, tbY, Math.round(tbW * (esito ? 0 : perc)), 7);
 
-        var potDisegno = esito ? esito.potenza : formattaPotenza(problema);
+        potDisegno = esito ? esito.potenza : formattaPotenza(problema);
         disegnaEspressionePotenza(ctx, potDisegno, boxX + boxW * 0.5, boxY + 40, esito ? colBox : '#ffffff');
         ctx.restore();
       }
@@ -665,8 +665,9 @@ var Quadro06 = (function () {
       ctx.restore();
     }
     if (esito) {
-      var kk = Math.min(1, (esito.tmax - esito.t) / 8);
-      var cxE = Math.round(canvas.width * 0.68), colE = esito.ok ? '#7bed9f' : '#ff4757';
+      kk = Math.min(1, (esito.tmax - esito.t) / 8);
+      cxE = Math.round(canvas.width * 0.68);
+      colE = esito.ok ? '#7bed9f' : '#ff4757';
       ctx.save();
       ctx.globalAlpha = Math.min(1, esito.t / 10);
       ctx.fillStyle = '#141a16';
@@ -701,6 +702,7 @@ var Quadro06 = (function () {
     titolo: 'QUADRO 6',
     sottotitolo: 'LE POTENZE',
     musica: 0,
+    controlli: { movimento: 'tasti', tasti: ['sx', 'dx'], fuoco: true },
     inizializza: inizializza,
     aggiorna: aggiorna,
     disegna: disegna

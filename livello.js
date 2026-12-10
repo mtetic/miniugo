@@ -205,6 +205,9 @@ var Livello = (function () {
       }
       if (ctl.finito) avanza();
 
+      // appena il traguardo compare sullo schermo non arrivano piu' poligoni volanti: niente punti "gratis" in coda
+      if (L.cameraX + cv.width >= def.lunghezza - 80) ctl.flusso = 0;
+
       /* ---- poligoni volanti a flusso regolare ---- */
       if (ctl.flusso > 0) {
         L.timerSpawn--;
@@ -273,6 +276,8 @@ var Livello = (function () {
       ctx.translate(-Math.round(L.cameraX), 0);
       M.disegnaScenario(ctx, L.simboli, L.cipressi, L.cameraX, canvas.width);
       M.disegnaTerreno(ctx, L.blocchi, L.cameraX, canvas.width, canvas.height);
+      // traguardo: linea a scacchi con due pali; tagliarla (x >= lunghezza - 60) fa finire il quadro
+      M.disegnaTraguardoTerra(ctx, def.lunghezza - 48, quota(def.lunghezza - 48), Date.now() / 16, L.stato === 'vinto');
 
       for (i = 0; i < L.anelli.length; i++) {
         an = L.anelli[i];
@@ -327,7 +332,13 @@ var Livello = (function () {
       else if (L.stato === 'vinto') M.disegnaVittoria(ctx, canvas.width, canvas.height, L.punteggio, L.perfetto, L.esultanza > 50);
     }
 
-    return { titolo: def.titolo, sottotitolo: def.sottotitolo, musica: def.musica || 0,
+    function debug() {
+      if (!L) return '';
+      return 'fase' + L.faseIdx + ' ' + L.stato + ' x' + Math.round(L.ugo.x) + ' cam' + Math.round(L.cameraX) +
+             ' vite' + L.vite + (L.fantasma ? ' fantasma' : '') + (L.istanza ? ' modulo' : '');
+    }
+
+    return { titolo: def.titolo, sottotitolo: def.sottotitolo, musica: def.musica || 0, controlli: def.controlli, debug: debug,
              inizializza: inizializza, aggiorna: aggiorna, disegna: disegna };
   }
 

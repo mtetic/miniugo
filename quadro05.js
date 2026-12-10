@@ -56,11 +56,11 @@ var Quadro05 = (function () {
       x2 = randInt(235, W - 34 - BAR_W);
       sbarre.push({
         x: sxPrimo ? x1 : x2, y: y, w: BAR_W, h: BAR_H,
-        val: primo, primo: true, rotta: false, timerRespawn: 0, bounce: 0
+        val: primo, primo: true, premiata: false, rotta: false, timerRespawn: 0, bounce: 0
       });
       sbarre.push({
         x: sxPrimo ? x2 : x1, y: y, w: BAR_W, h: BAR_H,
-        val: comp, primo: false, rotta: false, timerRespawn: 0, bounce: 0
+        val: comp, primo: false, premiata: false, rotta: false, timerRespawn: 0, bounce: 0
       });
     }
   }
@@ -129,6 +129,7 @@ var Quadro05 = (function () {
   }
 
   function inizializza(canvas, dati) {
+    var k;
     dati = dati || {};
     W = canvas.width;
     H = canvas.height;
@@ -157,7 +158,6 @@ var Quadro05 = (function () {
       { x: W - 46, yTerra: Y_TERRA, scala: 0.85 }
     ];
     simboli = [];
-    var k;
     for (k = 0; k < 5; k++) {
       simboli.push({ x: (k % 2 === 0) ? 70 : 270, y: Y_TERRA - 95 - k * 145, scala: 0.9 });
     }
@@ -194,7 +194,7 @@ var Quadro05 = (function () {
   }
 
   function aggiorna(c, sys) {
-    var i, sb, tp, pr, prevFootY, newFootY, minFloorY, targetCam;
+    var i, sb, tp, pr, prevFootY, newFootY, minFloorY, targetCam, ang, velC, hbX, hbY;
 
     if (fase === 'vinto' || fase === 'gameover') {
       esultanza++;
@@ -248,7 +248,6 @@ var Quadro05 = (function () {
     prevFootY = ugo.y + 30;
     minFloorY = (fase === 'boss') ? Y_CIMA : Y_TERRA;
 
-    // Movimento orizzontale e verticale di Ugo (lasciando libera la salita oltre Y_TERRA)
     M.muoviUgo(ugo, c, sys.suono, function () { return minFloorY; }, false, 6, W - 30, particelle);
 
     newFootY = ugo.y + 30;
@@ -321,17 +320,18 @@ var Quadro05 = (function () {
 
         boss.timerSparo--;
         if (boss.timerSparo <= 0) {
-          var ang = Math.atan2((ugo.y + 15) - boss.y, (ugo.x + 12) - boss.x);
-          var velC = 2.7;
+          ang = Math.atan2((ugo.y + 15) - boss.y, (ugo.x + 12) - boss.x);
+          velC = 2.7;
           colpi.push({ x: boss.x, y: boss.y, vx: Math.cos(ang) * velC, vy: Math.sin(ang) * velC });
           sys.suono(520, 0.08, 'square', 220, 0.08);
           boss.timerSparo = 82;
         }
 
         // Collisione tra Ugo e la palla 1
-        var hbX = ugo.x + 12, hbY = ugo.y + 15;
+        hbX = ugo.x + 12;
+        hbY = ugo.y + 15;
         if (M.dist(hbX, hbY, boss.x, boss.y) < boss.r + 14) {
-          // Ugo sta scendendo sopra la palla -> colpo valido al boss!
+          // Ugo sta scendendo sopra la palla -> colpo valido al boss
           if (ugo.vy > 0 && (ugo.y + 24) <= boss.y + 4) {
             ugo.vy = -7.2;
             ugo.saltiUsati = 1;
@@ -383,9 +383,11 @@ var Quadro05 = (function () {
   }
 
   function disegnaSbarra(ctx, sb) {
+    var offY, x, y;
     if (sb.rotta) return;
-    var offY = sb.bounce > 0 ? Math.sin((sb.bounce / 8) * Math.PI) * 2 : 0;
-    var x = Math.round(sb.x), y = Math.round(sb.y + offY);
+    offY = sb.bounce > 0 ? Math.sin((sb.bounce / 8) * Math.PI) * 2 : 0;
+    x = Math.round(sb.x);
+    y = Math.round(sb.y + offY);
 
     ctx.save();
     ctx.fillStyle = '#141a16';
@@ -417,7 +419,7 @@ var Quadro05 = (function () {
   }
 
   function disegna(ctx, canvas) {
-    var i, fr, tp, pr, t;
+    var i, s, fr, tp, pr, t, lampeggioBoss, percSalita, barW, barX, bW, bX;
     W = canvas.width;
     H = canvas.height;
 
@@ -429,7 +431,7 @@ var Quadro05 = (function () {
 
     // Sfondo e terreno in basso
     for (i = 0; i < simboli.length; i++) {
-      var s = simboli[i];
+      s = simboli[i];
       if (s.y < cameraY - 120 || s.y > cameraY + H + 120) continue;
       ctx.save();
       ctx.translate(Math.round(s.x), Math.round(s.y));
@@ -485,7 +487,7 @@ var Quadro05 = (function () {
     }
 
     if (boss) {
-      var lampeggioBoss = boss.inv > 0 && Math.floor(boss.inv / 3) % 2 === 0;
+      lampeggioBoss = boss.inv > 0 && Math.floor(boss.inv / 3) % 2 === 0;
       if (!lampeggioBoss) {
         ctx.save();
         ctx.beginPath();
@@ -552,8 +554,9 @@ var Quadro05 = (function () {
     M.disegnaPunteggio(ctx, punteggio, W);
 
     if (fase === 'scalata') {
-      var percSalita = Math.max(0, Math.min(1, (Y_TERRA - 30 - ugo.y) / (Y_TERRA - Y_CIMA)));
-      var barW = 110, barX = Math.round((W - barW) * 0.5);
+      percSalita = Math.max(0, Math.min(1, (Y_TERRA - 30 - ugo.y) / (Y_TERRA - Y_CIMA)));
+      barW = 110;
+      barX = Math.round((W - barW) * 0.5);
       ctx.save();
       ctx.fillStyle = '#1b2b1d';
       ctx.fillRect(barX - 1, 10, barW + 2, 8);
@@ -565,7 +568,8 @@ var Quadro05 = (function () {
       ctx.fillText('NUMERI PRIMI <= 50', Math.round(W * 0.5), 29);
       ctx.restore();
     } else if (fase === 'boss' && boss) {
-      var bW = 120, bX = Math.round((W - bW) * 0.5);
+      bW = 120;
+      bX = Math.round((W - bW) * 0.5);
       ctx.save();
       ctx.fillStyle = '#1b2b1d';
       ctx.fillRect(bX - 1, 10, bW + 2, 9);
@@ -586,6 +590,7 @@ var Quadro05 = (function () {
     titolo: 'QUADRO 5',
     sottotitolo: 'I NUMERI PRIMI',
     musica: 1,
+    controlli: { movimento: 'levetta', tasti: ['sx', 'giu', 'dx'] },
     inizializza: inizializza,
     aggiorna: aggiorna,
     disegna: disegna
